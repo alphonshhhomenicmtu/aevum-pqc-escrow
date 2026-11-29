@@ -46,6 +46,9 @@ contract PqcInvoiceEscrow {
 
     mapping(bytes32 invoiceId => Invoice) private _invoices;
 
+    /// @notice Lamport keys are one-time. A key that has produced an on-chain proof can never sign or be funded again.
+    mapping(bytes32 pqcPubKeyHash => bool) public lamportKeyConsumed;
+
     event InvoiceFunded(
         bytes32 indexed invoiceId,
         address indexed payer,
@@ -66,6 +69,7 @@ contract PqcInvoiceEscrow {
     error NotExpired();
     error InvalidLamportPubKeyHash();
     error InvalidLamportProof();
+    error LamportKeyAlreadyUsed();
     error TransferFailed();
 
     constructor(address token_) {
@@ -132,9 +136,12 @@ contract PqcInvoiceEscrow {
 
         bytes32 pubKeyHash = computeLamportPubKeyHash(pk0, pk1);
         if (pubKeyHash != inv.pqcPubKeyHash) revert InvalidLamportPubKeyHash();
+        // A second published signature from the same key leaks preimages for both bit values.
+        if (lamportKeyConsumed[pubKeyHash]) revert LamportKeyAlreadyUsed();
 
         bytes32 messageDigest = invoiceMessageDigest(invoiceId);
         bytes32 sigDigest = verifyLamportProof(messageDigest, preimages, pk0, pk1);
+        lamportKeyConsumed[pubKeyHash] = true;
         inv.pqcSigDigest = sigDigest;
         inv.status = Status.Released;
         emit InvoiceReleased(invoiceId, sigDigest);
@@ -234,6 +241,7 @@ contract PqcInvoiceEscrow {
         if (payer == address(0) || merchant == address(0)) revert ZeroAddress();
         if (amount == 0) revert ZeroAmount();
         if (pqcPubKeyHash == bytes32(0)) revert ZeroCommitment();
+        if (lamportKeyConsumed[pqcPubKeyHash]) revert LamportKeyAlreadyUsed();
         if (_invoices[invoiceId].status != Status.None) revert InvoiceAlreadyExists();
 
         _invoices[invoiceId] = Invoice({

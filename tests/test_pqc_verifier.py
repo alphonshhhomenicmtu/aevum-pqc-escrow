@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from pqc_verifier import (
+    LamportKeyReuseError,
     LamportSignature,
     authorization_nonce,
     build_invoice_commitment,
@@ -168,6 +169,29 @@ def test_malformed_preimage_byte_length_rejected():
         sig_digest=sig.sig_digest,
     )
     assert verify_signature(kp.pk0, kp.pk1, kp.pub_key_hash, payload, bad_sig) is False
+
+
+def test_one_time_key_refuses_second_distinct_message():
+    kp = generate_lamport_keypair(seed=b"aevum-test-seed-0000000000000018")
+    payload_a = _commit("inv-otk-A", 1_000_000, MERCHANT_A)
+    payload_b = _commit("inv-otk-B", 1_000_000, MERCHANT_A)
+    sig_a = sign_message(kp, payload_a)
+    # Re-signing the same commitment reveals nothing new and stays deterministic.
+    assert sign_message(kp, payload_a) == sig_a
+    with pytest.raises(LamportKeyReuseError):
+        sign_message(kp, payload_b)
+    assert verify_signature(kp.pk0, kp.pk1, kp.pub_key_hash, payload_a, sig_a) is True
+
+
+def test_non_32_byte_public_key_elements_rejected():
+    kp = generate_lamport_keypair(seed=b"aevum-test-seed-0000000000000019")
+    payload = _commit("inv-pk-framing", 1_000_000, MERCHANT_A)
+    sig = sign_message(kp, payload)
+    # Re-split pk0[0] || pk1[0] as 31 + 33 bytes: same pub_key_hash, malformed framing.
+    joined = kp.pk0[0] + kp.pk1[0]
+    pk0 = (joined[:31],) + kp.pk0[1:]
+    pk1 = (joined[31:],) + kp.pk1[1:]
+    assert verify_signature(pk0, pk1, kp.pub_key_hash, payload, sig) is False
 
 
 def test_cross_escrow_replay_rejected_different_invoice_id():

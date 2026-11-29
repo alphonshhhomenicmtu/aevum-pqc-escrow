@@ -1,4 +1,5 @@
 from .lamport import (
+    LamportKeyReuseError,
     LamportKeypair,
     LamportSignature,
     authorization_nonce,
@@ -11,6 +12,7 @@ from .lamport import (
 )
 
 __all__ = [
+    "LamportKeyReuseError",
     "LamportKeypair",
     "LamportSignature",
     "authorization_nonce",

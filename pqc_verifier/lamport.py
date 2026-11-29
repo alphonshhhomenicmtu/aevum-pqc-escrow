@@ -25,6 +25,14 @@ class LamportSignature:
     sig_digest: str
 
 
+class LamportKeyReuseError(RuntimeError):
+    """Raised when a one-time Lamport key is asked to sign a second, different message."""
+
+
+# pub_key_hash -> the only message digest this process has signed with that key.
+_SIGNED_DIGESTS: dict[str, bytes] = {}
+
+
 def _sha256(data: bytes) -> bytes:
     return hashlib.sha256(data).digest()
 
@@ -65,8 +73,19 @@ def generate_lamport_keypair(*, seed: bytes | None = None) -> LamportKeypair:
 
 
 def sign_message(keypair: LamportKeypair, message: bytes) -> LamportSignature:
-    """Sign an arbitrary byte message with a one-time Lamport keypair."""
+    """Sign a message with a one-time Lamport keypair.
+
+    Signing two different digests with one key reveals both preimages at every
+    differing bit, which lets anyone forge signatures on mixed messages. The
+    second distinct signature therefore raises LamportKeyReuseError. Re-signing
+    the same message is allowed because it reveals nothing new.
+    """
     msg_digest = _sha256(message)
+    previous = _SIGNED_DIGESTS.setdefault(keypair.pub_key_hash, msg_digest)
+    if previous != msg_digest:
+        raise LamportKeyReuseError(
+            f"Lamport key {keypair.pub_key_hash} already signed 0x{previous.hex()}; generate a fresh key"
+        )
     revealed: list[bytes] = []
     sig_hasher = hashlib.sha256()
     sig_hasher.update(msg_digest)
@@ -94,6 +113,9 @@ def verify_signature(
 ) -> bool:
     """Verify a Lamport-SHA256 signature and its public-key commitment."""
     if len(pk0) != 256 or len(pk1) != 256 or len(signature.revealed_preimages) != 256:
+        return False
+    # Fixed 32-byte elements keep pk0 || pk1 framing unambiguous, matching the bytes32[256] Solidity ABI.
+    if any(not isinstance(p, bytes) or len(p) != 32 for p in (*pk0, *pk1, *signature.revealed_preimages)):
         return False
     if _compute_pub_key_hash(pk0, pk1) != expected_pub_key_hash:
         return False

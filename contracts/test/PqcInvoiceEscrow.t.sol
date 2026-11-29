@@ -335,6 +335,46 @@ contract PqcInvoiceEscrowTest {
         assert(escrow.getInvoice(invoiceId).status == PqcInvoiceEscrow.Status.Funded);
     }
 
+    function test_RevertWhen_LamportKeyReusedAcrossInvoices() public {
+        (bytes32[256] memory sk0, bytes32[256] memory sk1, bytes32[256] memory pk0, bytes32[256] memory pk1) =
+            _makeLamport(keccak256("seed-reuse"));
+        bytes32 pubHash = escrow.computeLamportPubKeyHash(pk0, pk1);
+        bytes32 invoiceA = keccak256("inv-reuse-a");
+        bytes32 invoiceB = keccak256("inv-reuse-b");
+
+        // Two live invoices committed to the same one-time key before either settles.
+        vm.prank(payer);
+        tusd8.approve(address(escrow), 4_000_000);
+        vm.prank(payer);
+        escrow.fund(invoiceA, merchant, 2_000_000, uint64(block.timestamp + 1 days), pubHash);
+        vm.prank(payer);
+        escrow.fund(invoiceB, merchant, 2_000_000, uint64(block.timestamp + 1 days), pubHash);
+
+        bytes32[256] memory preimagesA = _signLamport(escrow.invoiceMessageDigest(invoiceA), sk0, sk1);
+        vm.prank(merchant);
+        escrow.releaseWithLamportProof(invoiceA, preimagesA, pk0, pk1);
+        assert(escrow.lamportKeyConsumed(pubHash));
+
+        // A second valid signature from the consumed key must not be accepted.
+        bytes32[256] memory preimagesB = _signLamport(escrow.invoiceMessageDigest(invoiceB), sk0, sk1);
+        vm.prank(merchant);
+        vm.expectRevert(PqcInvoiceEscrow.LamportKeyAlreadyUsed.selector);
+        escrow.releaseWithLamportProof(invoiceB, preimagesB, pk0, pk1);
+        assert(escrow.getInvoice(invoiceB).status == PqcInvoiceEscrow.Status.Funded);
+
+        // New invoices cannot commit to a consumed key either.
+        vm.prank(payer);
+        tusd8.approve(address(escrow), 1_000_000);
+        vm.prank(payer);
+        vm.expectRevert(PqcInvoiceEscrow.LamportKeyAlreadyUsed.selector);
+        escrow.fund(keccak256("inv-reuse-c"), merchant, 1_000_000, uint64(block.timestamp + 1 days), pubHash);
+
+        // The stranded invoice stays recoverable through the expiry refund.
+        vm.warp(block.timestamp + 1 days + 1);
+        escrow.refundExpired(invoiceB);
+        assert(escrow.getInvoice(invoiceB).status == PqcInvoiceEscrow.Status.Refunded);
+    }
+
     function test_RefundExpired() public {
         (, , bytes32[256] memory pk0, bytes32[256] memory pk1) = _makeLamport(keccak256("seed-6"));
         bytes32 pubHash = escrow.computeLamportPubKeyHash(pk0, pk1);

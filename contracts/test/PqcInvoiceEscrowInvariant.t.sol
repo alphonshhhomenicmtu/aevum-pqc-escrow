@@ -17,11 +17,8 @@ contract PqcInvoiceEscrowHandler {
     address[3] private _merchants = [address(0x2001), address(0x2002), address(0x2003)];
     address private constant ATTACKER = address(0xBAD);
 
-    bytes32[256] private _sk0;
-    bytes32[256] private _sk1;
-    bytes32[256] private _pk0;
-    bytes32[256] private _pk1;
-    bytes32 public immutable lamportPubKeyHash;
+    // Lamport keys are one-time: each invoice gets its own key derived from this base seed.
+    bytes32 private constant LAMPORT_SEED = keccak256("aevum-invariant-lamport-seed");
 
     bytes32[] public invoiceIds;
     mapping(bytes32 => uint256) public ghostAmount;
@@ -39,15 +36,6 @@ contract PqcInvoiceEscrowHandler {
         token = token_;
         escrow = escrow_;
         eip3009Payer = vm.addr(PAYER_PK);
-
-        bytes32 seed = keccak256("aevum-invariant-lamport-seed");
-        for (uint256 i = 0; i < 256; i++) {
-            _sk0[i] = sha256(abi.encodePacked(seed, uint16(i), uint8(0)));
-            _sk1[i] = sha256(abi.encodePacked(seed, uint16(i), uint8(1)));
-            _pk0[i] = sha256(abi.encodePacked(_sk0[i]));
-            _pk1[i] = sha256(abi.encodePacked(_sk1[i]));
-        }
-        lamportPubKeyHash = escrow_.computeLamportPubKeyHash(_pk0, _pk1);
     }
 
     function invoiceCount() external view returns (uint256) {
@@ -64,7 +52,7 @@ contract PqcInvoiceEscrowHandler {
 
         _nonceCounter++;
         bytes32 invoiceId = keccak256(abi.encodePacked("std", _nonceCounter, payer, merchant));
-        bytes32 commitment = withLamport ? lamportPubKeyHash : keccak256(abi.encodePacked("pqc", invoiceId));
+        bytes32 commitment = withLamport ? _pubKeyHash(invoiceId) : keccak256(abi.encodePacked("pqc", invoiceId));
 
         token.mint(payer, amount);
         vm.prank(payer);
@@ -87,7 +75,8 @@ contract PqcInvoiceEscrowHandler {
 
         _nonceCounter++;
         bytes32 invoiceId = keccak256(abi.encodePacked("eip3009", _nonceCounter, merchant));
-        bytes32 authNonce = escrow.authorizationNonce(invoiceId, eip3009Payer, merchant, amount, expiry, lamportPubKeyHash);
+        bytes32 pubKeyHash = _pubKeyHash(invoiceId);
+        bytes32 authNonce = escrow.authorizationNonce(invoiceId, eip3009Payer, merchant, amount, expiry, pubKeyHash);
         uint256 validBefore = block.timestamp + 1 hours;
 
         bytes32 structHash = keccak256(
@@ -106,7 +95,7 @@ contract PqcInvoiceEscrowHandler {
 
         token.mint(eip3009Payer, amount);
         escrow.fundWithAuthorization(
-            invoiceId, eip3009Payer, merchant, amount, expiry, lamportPubKeyHash, 0, validBefore, v, r, s
+            invoiceId, eip3009Payer, merchant, amount, expiry, pubKeyHash, 0, validBefore, v, r, s
         );
 
         invoiceIds.push(invoiceId);
@@ -125,9 +114,10 @@ contract PqcInvoiceEscrowHandler {
 
         if (usesLamportProof[invoiceId]) {
             bytes32 msgDigest = escrow.invoiceMessageDigest(invoiceId);
-            bytes32[256] memory preimages = _signLamport(msgDigest);
+            bytes32[256] memory preimages = _signLamport(invoiceId, msgDigest);
+            (bytes32[256] memory pk0, bytes32[256] memory pk1) = _lamportPublicKey(invoiceId);
             vm.prank(inv.merchant);
-            escrow.releaseWithLamportProof(invoiceId, preimages, _pk0, _pk1);
+            escrow.releaseWithLamportProof(invoiceId, preimages, pk0, pk1);
         } else {
             vm.prank(inv.merchant);
             escrow.release(invoiceId, keccak256(abi.encodePacked("sig", invoiceId)));
@@ -182,10 +172,11 @@ contract PqcInvoiceEscrowHandler {
             // 3. Tampered Lamport proof (1-bit flip) must revert
             if (usesLamportProof[invoiceId]) {
                 bytes32 msgDigest = escrow.invoiceMessageDigest(invoiceId);
-                bytes32[256] memory badPreimages = _signLamport(msgDigest);
+                bytes32[256] memory badPreimages = _signLamport(invoiceId, msgDigest);
                 badPreimages[0] = bytes32(uint256(badPreimages[0]) ^ 1);
+                (bytes32[256] memory pk0, bytes32[256] memory pk1) = _lamportPublicKey(invoiceId);
                 vm.prank(inv.merchant);
-                try escrow.releaseWithLamportProof(invoiceId, badPreimages, _pk0, _pk1) {
+                try escrow.releaseWithLamportProof(invoiceId, badPreimages, pk0, pk1) {
                     ghostViolations++;
                 } catch {}
             }
@@ -199,9 +190,27 @@ contract PqcInvoiceEscrowHandler {
             try escrow.refundExpired(invoiceId) {
                 ghostViolations++;
             } catch {}
+
+            // 5. A Lamport key consumed by an on-chain proof can never be committed to again
+            if (usesLamportProof[invoiceId] && inv.status == PqcInvoiceEscrow.Status.Released) {
+                bytes32 consumed = inv.pqcPubKeyHash;
+                token.mint(ATTACKER, 1_000_000);
+                vm.prank(ATTACKER);
+                token.approve(address(escrow), 1_000_000);
+                vm.prank(ATTACKER);
+                try escrow.fund(
+                    keccak256(abi.encodePacked("reuse", invoiceId)),
+                    inv.merchant,
+                    1_000_000,
+                    uint64(block.timestamp + 100),
+                    consumed
+                ) {
+                    ghostViolations++;
+                } catch {}
+            }
         }
 
-        // 5. Duplicate invoiceId replay must revert
+        // 6. Duplicate invoiceId replay must revert
         token.mint(ATTACKER, 1_000_000);
         vm.prank(ATTACKER);
         token.approve(address(escrow), 1_000_000);
@@ -211,11 +220,30 @@ contract PqcInvoiceEscrowHandler {
         } catch {}
     }
 
-    function _signLamport(bytes32 msgDigest) internal view returns (bytes32[256] memory preimages) {
+    function _lamportSecret(bytes32 invoiceId, uint256 i, uint8 bit) internal pure returns (bytes32) {
+        return sha256(abi.encodePacked(LAMPORT_SEED, invoiceId, uint16(i), bit));
+    }
+
+    function _lamportPublicKey(bytes32 invoiceId)
+        internal
+        pure
+        returns (bytes32[256] memory pk0, bytes32[256] memory pk1)
+    {
+        for (uint256 i = 0; i < 256; i++) {
+            pk0[i] = sha256(abi.encodePacked(_lamportSecret(invoiceId, i, 0)));
+            pk1[i] = sha256(abi.encodePacked(_lamportSecret(invoiceId, i, 1)));
+        }
+    }
+
+    function _pubKeyHash(bytes32 invoiceId) internal view returns (bytes32) {
+        (bytes32[256] memory pk0, bytes32[256] memory pk1) = _lamportPublicKey(invoiceId);
+        return escrow.computeLamportPubKeyHash(pk0, pk1);
+    }
+
+    function _signLamport(bytes32 invoiceId, bytes32 msgDigest) internal pure returns (bytes32[256] memory preimages) {
         uint256 m = uint256(msgDigest);
         for (uint256 i = 0; i < 256; i++) {
-            uint256 bit = (m >> (255 - i)) & 1;
-            preimages[i] = bit == 1 ? _sk1[i] : _sk0[i];
+            preimages[i] = _lamportSecret(invoiceId, i, uint8((m >> (255 - i)) & 1));
         }
     }
 }

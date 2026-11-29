@@ -20,8 +20,8 @@
 - **Pre-Broadcast Status**: `tUSD8` (`0x456569838f1d43009A91ebA4263147Afd7233483`) on QDay Chain `44005` is verified live, while `PqcInvoiceEscrow` has not yet been broadcast. The GitHub Pages console executes real in-browser WebCrypto Lamport keygen/verification while fund/release/refund buttons step a local state machine.
 
 ## Verification Summary
-- **Foundry (`forge test --offline`, Shanghai EVM, `solc 0.8.28`)**: **15/15 passed** (`PqcInvoiceEscrow.t.sol` `14` unit/adversarial tests + `PqcInvoiceEscrowInvariant.t.sol` stateful handler invariant suite: `256` runs / `8,192` calls, `0` reverts, `0` discards)
-- **Python PQC Verifier (`PYTHONPATH=. uv run --with pytest pytest -q`)**: **31/31 passed** (`tests/test_pqc_verifier.py` adversarial PQC & ABI cast-vector parity suite)
+- **Foundry (`forge test --offline`, Shanghai EVM, `solc 0.8.28`)**: **16/16 passed** (`PqcInvoiceEscrow.t.sol` `15` unit/adversarial tests, including on-chain Lamport one-time key enforcement + `PqcInvoiceEscrowInvariant.t.sol` stateful handler invariant suite: `256` runs / `8,192` calls, `0` reverts, `0` discards)
+- **Python PQC Verifier (`PYTHONPATH=. uv run --with pytest pytest -q`)**: **33/33 passed** (`tests/test_pqc_verifier.py` adversarial PQC & ABI cast-vector parity suite)
 - **Slither Static Analysis**: **0 High / 0 Medium** issues on `PqcInvoiceEscrow.sol` (`--fail-medium` exit `0`)
 - **Gitleaks Secret Scan**: **0** leaks found across repository
 - **QDay Chain `44005` RPC & Dry-Run Deploy**:

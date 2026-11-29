@@ -75,8 +75,8 @@ PRIVATE_KEY=0x<THROWAWAY_TESTNET_KEY> RPC_URL=https://rpc-test.qday.info ./scrip
 
 ## Verification Summary
 
-- **Foundry (`evm_version = "shanghai"`)**: `15/15` tests passing (`forge test --offline`: `14` unit & adversarial tests + `1` stateful handler invariant suite with `256` runs / `8,192` calls, `0` reverts, proving escrow accounting conservation, no double-settlement, timelock enforcement, tampered Lamport proof rejection, unbound digest rejection, and relayer substitution of merchant/expiry/pubkey hash/payer/amount reverting `InvalidSigner`)
-- **Python PQC Verifier**: `31/31` adversarial tests passing (`pytest -q`), including static ABI cast-vector parity against Solidity
+- **Foundry (`evm_version = "shanghai"`)**: `16/16` tests passing (`forge test --offline`: `15` unit & adversarial tests + `1` stateful handler invariant suite with `256` runs / `8,192` calls, `0` reverts, proving escrow accounting conservation, no double-settlement, timelock enforcement, tampered Lamport proof rejection, unbound digest rejection, one-time Lamport key reuse rejection (`LamportKeyAlreadyUsed`), and relayer substitution of merchant/expiry/pubkey hash/payer/amount reverting `InvalidSigner`)
+- **Python PQC Verifier**: `33/33` adversarial tests passing (`pytest -q`, including the one-time signing guard `LamportKeyReuseError`), including static ABI cast-vector parity against Solidity
 - **Slither**: `0` High / `0` Medium findings (`--fail-medium` exit `0`)
 - **Gitleaks**: `0` secrets detected
 
@@ -85,7 +85,7 @@ PRIVATE_KEY=0x<THROWAWAY_TESTNET_KEY> RPC_URL=https://rpc-test.qday.info ./scrip
 ## Known Constraints & Roadmap
 
 - **Pre-Broadcast Prototype Status**: `tUSD8` (`0x4565...3483`) and QDay RPC (`44005`) are verified live, while `PqcInvoiceEscrow` itself has not yet been broadcast on Chain `44005`. The GitHub Pages console performs real in-browser WebCrypto Lamport keygen/verification and local escrow state transitions without sending on-chain transactions.
-- **One-Time Lamport Key Discipline**: Each Lamport-SHA256 keypair signs a single canonical invoice commitment (`16 KB` public key hash committed as `bytes32`). Reusing a key across two invoices compromises security.
+- **One-Time Lamport Key Discipline**: Each Lamport-SHA256 keypair signs a single canonical invoice commitment (`16 KB` public key hash committed as `bytes32`). Reusing a key across two invoices compromises security, so the escrow enforces it on-chain: once a key produces a Lamport proof it is marked in `lamportKeyConsumed`, a second proof or a new invoice committing to it reverts `LamportKeyAlreadyUsed`, and `sign_message` refuses to sign a second distinct message with one key.
 - **Roadmap**:
   1. Broadcast `PqcInvoiceEscrow` on QDay Aevum Testnet (`44005`) via `scripts/deploy_aevum.sh` and wire live MetaMask/relayer broadcasting into `web/app.js`.
   2. Upgrade from single-use Lamport keys to Merkle-authenticated XMSS trees so merchants can issue many invoices from one root commitment.
