@@ -132,12 +132,12 @@ def build_html() -> str:
     </p>
     <div class="grid-4">
       <div class="card card-emerald">
-        <div class="kpi-val emerald">8 / 8</div>
-        <div class="kpi-label">Foundry tests PASS (<code>evm_version = "shanghai"</code>, <code>solc 0.8.28</code>)</div>
+        <div class="kpi-val emerald">15 / 15</div>
+        <div class="kpi-label">Foundry tests PASS (14 unit + 8,192-call invariant, Shanghai EVM)</div>
       </div>
       <div class="card card-purple">
-        <div class="kpi-val">6 / 6</div>
-        <div class="kpi-label">Python PQC Verifier <code>pytest -v</code> PASS (<code>tests/test_pqc_verifier.py</code>)</div>
+        <div class="kpi-val">31 / 31</div>
+        <div class="kpi-label">Python PQC Verifier <code>pytest -q</code> PASS (ABI parity + replay guards)</div>
       </div>
       <div class="card">
         <div class="kpi-val emerald">0 H / 0 M</div>
@@ -250,7 +250,7 @@ def build_html() -> str:
         <li><strong>1. Forged Lamport Preimage:</strong> Corrupting even a single bit-branch in the 256-element SHA-256 signature fails on-chain commitment verification.</li>
         <li><strong>2. One-Time Signature Replay:</strong> Attempting to reuse a consumed Lamport public key or already-settled invoice ID reverts immediately.</li>
         <li><strong>3. Expired Invoice Release Race:</strong> Calling <code>releaseWithLamportProof</code> after expiry or double-claiming after <code>refundExpired</code> is blocked.</li>
-        <li><strong>4. Invalid EIP-3009 Authorization:</strong> Tampered payer, nonce, or deadline in <code>fundWithAuthorization</code> is rejected before state mutation.</li>
+        <li><strong>4. Relayer Term Hijack &amp; EIP-3009 Replay:</strong> 8-word nonce (<code>chainid, escrow, invoiceId, payer, merchant, amount, expiresAt, pqcPubKeyHash</code>) rejects any relayer field swap or replay before state mutation.</li>
       </ul>
     </div>
   </div>
@@ -260,34 +260,34 @@ def build_html() -> str:
   </div>
 </section>
 
-<!-- SLIDE 5: FORGE 13/13 SHANGHAI + PYTEST 26/26 + SLITHER 0 H/M + CHAIN 44005 PROOF -->
+<!-- SLIDE 5: FORGE 15/15 SHANGHAI + PYTEST 31/31 + SLITHER 0 H/M + CHAIN 44005 PROOF -->
 <section class="slide">
   <div class="topbar">
     <span class="tag tag-emerald">05 · Verification &amp; Chain 44005 Proof</span>
     <span class="slide-num">05 / 06</span>
   </div>
   <div>
-    <h2>Foundry 13/13 (Shanghai) + Pytest 26/26 + Slither 0 H/M + QDay Dry-Run</h2>
-    <p class="subtitle">Verified offline with Foundry (`solc 0.8.28`, `evm_version = "shanghai"`), Python pytest, Slither, and live QDay Chain `44005` RPC.</p>
+    <h2>Foundry 15/15 (Shanghai) + Pytest 31/31 + Slither 0 H/M + QDay Dry-Run</h2>
+    <p class="subtitle">Verified offline with Foundry (<code>solc 0.8.28</code>, <code>evm_version = "shanghai"</code>), Python pytest, Slither, and live QDay Chain <code>44005</code> RPC.</p>
   </div>
   <div class="grid-2" style="margin-top:10px; align-items:stretch;">
     <div class="shot-wrap">
       <img src="{s1}" alt="Aevum PQC Overview" style="height:4.25in;" />
-      <div class="shot-cap"><strong>Live Web Console Overview:</strong> 4&times; 1920&times;1080 headless Chrome screenshots verified with 0 console errors &amp; 0 page errors.</div>
+      <div class="shot-cap"><strong>Local Web Console Overview:</strong> Real WebCrypto Lamport keygen + local state machine simulator (<code>PqcInvoiceEscrow</code> pre-broadcast; 0 console errors).</div>
     </div>
     <div style="display:flex; flex-direction:column; gap:12px;">
       <div class="card card-emerald">
         <div class="card-title" style="color:#6ee7b7;">Test &amp; Static Analysis Proof</div>
         <ul class="clean emerald">
-          <li><strong>Foundry (<code>forge test --offline -vv</code>):</strong> <code>13/13</code> tests passing (12 unit tests in <code>PqcInvoiceEscrow.t.sol</code> plus 1 invariant suite, Shanghai EVM).</li>
-          <li><strong>Python PQC Verifier (<code>pytest -v</code>):</strong> <code>26/26</code> tests passing in <code>tests/test_pqc_verifier.py</code>.</li>
-          <li><strong>Slither Static Analysis:</strong> <code>0</code> High / <code>0</code> Medium issues on <code>PqcInvoiceEscrow.sol</code>.</li>
+          <li><strong>Foundry (<code>forge test --offline</code>):</strong> <code>15/15</code> passing (14 unit/adversarial tests + 1 stateful invariant suite: 256 runs / 8,192 calls, 0 reverts).</li>
+          <li><strong>Python PQC Verifier (<code>pytest -q</code>):</strong> <code>31/31</code> passing (8-word EIP-3009 nonce binding &amp; canonical SHA-256 invoice commitment parity).</li>
+          <li><strong>Slither &amp; Gitleaks:</strong> <code>0</code> High / <code>0</code> Medium issues on <code>PqcInvoiceEscrow.sol</code>; <code>0</code> secrets leaked.</li>
         </ul>
       </div>
       <div class="card card-purple">
         <div class="card-title" style="color:#e9d5ff;">Live QDay Chain <code>44005</code> RPC &amp; Deploy Dry-Run</div>
         <ul class="clean">
-          <li><strong>RPC Endpoint:</strong> <code>https://rpc-test.qday.info</code> live (<code>eth_chainId = 0xabe5</code>, <code>eth_blockNumber = 0x3ff6e0</code>).</li>
+          <li><strong>RPC Endpoint:</strong> <code>https://rpc-test.qday.info</code> live (<code>eth_chainId = 0xabe5</code>); <code>PqcInvoiceEscrow</code> not yet broadcast.</li>
           <li><strong>Turnkey Script:</strong> <code>scripts/deploy_aevum.sh --dry-run</code> simulation passed (<code>PqcInvoiceEscrow</code>, <code>1,102,379</code> gas).</li>
           <li><strong>Stablecoin Target:</strong> <code>tUSD8</code> at <code>0x456569838f1d43009A91ebA4263147Afd7233483</code>.</li>
         </ul>
