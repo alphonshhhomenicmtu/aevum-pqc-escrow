@@ -288,7 +288,7 @@ def build_html() -> str:
         <div class="card-title" style="color:#e9d5ff;">Live QDay Chain <code>44005</code> RPC &amp; Deploy Dry-Run</div>
         <ul class="clean">
           <li><strong>RPC Endpoint:</strong> <code>https://rpc-test.qday.info</code> live (<code>eth_chainId = 0xabe5</code>); <code>PqcInvoiceEscrow</code> not yet broadcast.</li>
-          <li><strong>Turnkey Script:</strong> <code>scripts/deploy_aevum.sh --dry-run</code> simulation passed (<code>PqcInvoiceEscrow</code>, <code>1,102,379</code> gas).</li>
+          <li><strong>Turnkey Script:</strong> <code>scripts/deploy_aevum.sh --dry-run</code> simulation passed (<code>PqcInvoiceEscrow</code>, <code>1,244,045</code> gas).</li>
           <li><strong>Stablecoin Target:</strong> <code>tUSD8</code> at <code>0x456569838f1d43009A91ebA4263147Afd7233483</code>.</li>
         </ul>
       </div>

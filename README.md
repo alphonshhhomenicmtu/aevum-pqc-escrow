@@ -26,7 +26,7 @@ flowchart LR
 - `contracts/src/PqcInvoiceEscrow.sol`: Shanghai-compatible (`evm_version = "shanghai"`) `tUSD8` (`0x456569838f1d43009A91ebA4263147Afd7233483`) escrow supporting standard `fund`, gasless EIP-3009 `fundWithAuthorization`, on-chain 256-bit Lamport-SHA256 proof verification (`releaseWithLamportProof`), and `refundExpired`.
   - **8-Word EIP-3009 Nonce Binding**: `authorizationNonce = keccak256(abi.encode(block.chainid, address(this), invoiceId, payer, merchant, amount, expiresAt, pqcPubKeyHash))`. Any relayer attempt to alter merchant, expiry, pubkey hash, payer, amount, or chain ID fails `receiveWithAuthorization` signature verification (`InvalidSigner`).
   - **Canonical Lamport Invoice Commitment**: `releaseWithLamportProof` recomputes `sha256(abi.encode(invoiceId, inv.amount, inv.payer, inv.merchant, block.chainid, address(this)))` on-chain and verifies all 256 SHA-256 preimages against the invoice's stored `pqcPubKeyHash`.
-  - **Merchant-Only Escape Hatch**: `release(invoiceId, pqcSigDigest)` is a separate merchant-only path: the caller must be the stored merchant (`NotMerchant` otherwise), the digest must be non-zero (`ZeroCommitment` otherwise), and it does not verify a Lamport proof. Use `releaseWithLamportProof` whenever post-quantum proof verification must be enforced on-chain.
+  - **Merchant-Only Escape Hatch**: `release(invoiceId, pqcSigDigest)` is a separate merchant-only path: the caller must be the stored merchant (`NotMerchant` otherwise), the digest must be non-zero (`ZeroCommitment` otherwise), and it does not verify a Lamport proof. It exists as an ECDSA baseline so gas and flow can be compared against `releaseWithLamportProof`, and it can only pay the stored merchant. In this prototype both paths are live. A production PQC-only deployment should remove `release()` so that a broken merchant ECDSA key cannot skip Lamport verification; until then, use `releaseWithLamportProof` whenever post-quantum proof verification must be enforced on-chain.
 - `pqc_verifier/`: Zero-dependency Python 3.11+ hash-based Post-Quantum One-Time Signature (Lamport-SHA256) keygen, signing, verification, and canonical ABI commitment/nonce builder matching Solidity word-for-word.
 - `web/`: Local interactive console. In-browser WebCrypto Lamport-SHA256 keygen and verification are real. EIP-3009 fund, release, and refund buttons step a deterministic local state machine (using the exact same 8-word nonce and invoice commitment encoding) and do not broadcast `PqcInvoiceEscrow`. Includes the 4-scenario Adversarial Quantum Breaker Lab. `docs/index.html`, `docs/app.js`, and `docs/styles.css` match `web/` byte-for-byte; GitHub Pages serves the `gh-pages` branch.
 - `scripts/deploy_aevum.sh`: Turnkey QDay Chain `44005` Foundry deploy script (`PRIVATE_KEY` & `RPC_URL` via env vars, `--dry-run` verified against live RPC).
@@ -54,21 +54,21 @@ flowchart LR
 ```bash
 cd contracts
 forge test --offline -vv
-# Expected: 15 passed, 0 failed (14 unit tests + 1 stateful invariant suite: 256 runs, 8,192 calls, 0 reverts)
+# Expected: 16 passed, 0 failed (15 unit/adversarial tests + 1 stateful invariant suite: 256 runs, 8,192 calls, 0 reverts)
 ```
 
 ### 2. Run Python PQC Verifier Adversarial Suite
 
 ```bash
 PYTHONPATH=. uv run --with pytest pytest -q
-# Expected: 31 passed in <0.1s (Python 3.11+ required for @dataclass(slots=True))
+# Expected: 33 passed in <0.1s (Python 3.11+ required for @dataclass(slots=True))
 ```
 
 ### 3. Dry-Run QDay Chain `44005` Deployment (No Broadcast)
 
 ```bash
 PRIVATE_KEY=0x<THROWAWAY_TESTNET_KEY> RPC_URL=https://rpc-test.qday.info ./scripts/deploy_aevum.sh --dry-run
-# Simulates DeployPqcInvoiceEscrow against live Chain 44005 RPC (~1,102,379 gas)
+# Simulates DeployPqcInvoiceEscrow against live Chain 44005 RPC (~1,244,045 gas)
 ```
 
 ---

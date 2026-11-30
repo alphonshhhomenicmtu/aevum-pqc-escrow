@@ -26,6 +26,6 @@
 - **Gitleaks Secret Scan**: **0** leaks found across repository
 - **QDay Chain `44005` RPC & Dry-Run Deploy**:
   - RPC `https://rpc-test.qday.info` live (`eth_chainId = 0xabe5`)
-  - `scripts/deploy_aevum.sh --dry-run` simulation passed (`PqcInvoiceEscrow`, `1,102,379` gas)
+  - `scripts/deploy_aevum.sh --dry-run` simulation passed (`PqcInvoiceEscrow`, `1,244,045` gas)
 - **Live Web Console (`web/` / `docs/` / `gh-pages`)**: 4x 1920x1080 headless Chrome screenshots captured (`0` console errors, `0` page errors)
 - **1080p Demo Video**: `97.81s`, `1920x1080`, `30fps`, `-14 LUFS` normalized English voiceover, YouTube oEmbed `HTTP 200`
