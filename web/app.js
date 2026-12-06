@@ -154,12 +154,16 @@ function wordFromAddress(addr) {
   return word;
 }
 
+// Must match pqc_verifier.invoice_id_to_bytes32: exactly 0x/0X + 64 hex digits is the
+// bytes32 itself; any other non-empty string is keccak256(utf-8) as given, with no trimming.
 export function invoiceIdWord(invoiceId) {
-  const text = String(invoiceId || "").trim();
-  if (/^0x[0-9a-fA-F]{64}$/.test(text)) return hexToBytes(text);
+  const text = typeof invoiceId === "string" ? invoiceId : String(invoiceId ?? "");
   if (!text) throw new Error("invoice id is required");
+  if (/^0[xX][0-9a-fA-F]{64}$/.test(text)) return hexToBytes(text);
   return keccak256(encoder.encode(text));
 }
+
+const UINT64_LIMIT = 1n << 64n;
 
 export function encodeInvoiceCommitment(terms) {
   return concatBytes(
@@ -173,6 +177,7 @@ export function encodeInvoiceCommitment(terms) {
 }
 
 export function authorizationNonceBytes(terms) {
+  if (BigInt(terms.expiresAt) >= UINT64_LIMIT) throw new Error("expiresAt must fit in uint64");
   return keccak256(
     concatBytes(
       wordFromUint(terms.chainId),
@@ -187,15 +192,95 @@ export function authorizationNonceBytes(terms) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Local escrow simulator. Mirrors PqcInvoiceEscrow.sol check-for-check and in the
+// same order, so the demo never accepts a transition the contract would revert.
+// ---------------------------------------------------------------------------
+
+export function createEscrowSim() {
+  return { invoices: new Map(), consumedKeys: new Set(), usedNonces: new Set() };
+}
+
+function invoiceKey(invoiceId) {
+  return toHex(invoiceIdWord(invoiceId));
+}
+
+function fail(error, key) {
+  return { ok: false, error, key };
+}
+
+/** fund / fundWithAuthorization. `opts.nonce` models the token's EIP-3009 nonce check. */
+export function simFund(sim, terms, pubKeyHash, nowSec, opts = {}) {
+  const key = invoiceKey(terms.invoiceId);
+  const zero = "0x" + "00".repeat(32);
+  const now = BigInt(nowSec);
+  const expiresAt = BigInt(terms.expiresAt);
+  wordFromAddress(terms.payer);
+  wordFromAddress(terms.merchant);
+  if (/^0x0{40}$/i.test(terms.payer) || /^0x0{40}$/i.test(terms.merchant)) return fail("ZeroAddress", key);
+  if (BigInt(terms.amount) <= 0n) return fail("ZeroAmount", key);
+  if (!pubKeyHash || pubKeyHash.toLowerCase() === zero) return fail("ZeroCommitment", key);
+  if (expiresAt >= UINT64_LIMIT || expiresAt <= now) return fail("InvalidExpiry", key);
+  if (sim.consumedKeys.has(pubKeyHash.toLowerCase())) return fail("LamportKeyAlreadyUsed", key);
+  if (sim.invoices.has(key)) return fail("InvoiceAlreadyExists", key);
+  if (opts.nonce !== undefined) {
+    if (sim.usedNonces.has(opts.nonce)) return fail("AuthorizationUsed", key);
+    sim.usedNonces.add(opts.nonce);
+  }
+  sim.invoices.set(key, {
+    ...terms,
+    amount: BigInt(terms.amount),
+    expiresAt,
+    pubKeyHash: pubKeyHash.toLowerCase(),
+    status: "Funded",
+    releasedWithLamportProof: false,
+  });
+  return { ok: true, key };
+}
+
+/** releaseWithLamportProof. `proof.proofValid` is the result of the Lamport verification. */
+export function simRelease(sim, invoiceId, proof) {
+  const key = invoiceKey(invoiceId);
+  const inv = sim.invoices.get(key);
+  if (!inv || inv.status !== "Funded") return fail("InvalidStatus", key);
+  const pubKeyHash = String(proof.pubKeyHash || "").toLowerCase();
+  if (pubKeyHash !== inv.pubKeyHash) return fail("InvalidLamportPubKeyHash", key);
+  if (sim.consumedKeys.has(pubKeyHash)) return fail("LamportKeyAlreadyUsed", key);
+  if (!proof.proofValid) return fail("InvalidLamportProof", key);
+  sim.consumedKeys.add(pubKeyHash);
+  inv.status = "Released";
+  inv.releasedWithLamportProof = true;
+  return { ok: true, key };
+}
+
+/** refundExpired. Uses only the expiry stored at funding time. */
+export function simRefund(sim, invoiceId, nowSec) {
+  const key = invoiceKey(invoiceId);
+  const inv = sim.invoices.get(key);
+  if (!inv || inv.status !== "Funded") return fail("InvalidStatus", key);
+  if (BigInt(nowSec) < inv.expiresAt) return fail("NotExpired", key);
+  inv.status = "Refunded";
+  return { ok: true, key };
+}
+
 const state = {
   keypair: null,
   signature: null,
   payload: null,
   terms: null,
-  fundedTerms: null,
-  escrowStatus: "None",
-  usedNonces: new Set(),
+  currentInvoiceId: null,
+  sim: createEscrowSim(),
 };
+
+function nowSeconds() {
+  return BigInt(Math.floor(Date.now() / 1000));
+}
+
+function currentStatus() {
+  if (!state.currentInvoiceId) return "None";
+  const inv = state.sim.invoices.get(invoiceKey(state.currentInvoiceId));
+  return inv ? inv.status : "None";
+}
 
 function readTerms() {
   return {
@@ -293,7 +378,7 @@ async function verifyCurrentSignature(override = {}) {
 }
 
 function updateEscrowUI(msg, ok = true) {
-  document.getElementById("st-status").textContent = state.escrowStatus;
+  document.getElementById("st-status").textContent = currentStatus();
   const log = document.getElementById("escrow-log");
   log.className = ok ? "output pass" : "output fail";
   log.textContent = msg;
@@ -326,16 +411,22 @@ function bootUi() {
     try {
       if (!state.keypair) await generateAndSign();
       const terms = readTerms();
-      const nonce = toHex(authorizationNonceBytes({ ...terms, pubKeyHash: state.keypair.pubKeyHash }));
-      if (state.usedNonces.has(nonce)) {
-        updateEscrowUI(`REVERT AuthorizationUsed for nonce ${nonce}`, false);
+      const pubKeyHash = state.keypair.pubKeyHash;
+      const nonce = toHex(authorizationNonceBytes({ ...terms, pubKeyHash }));
+      const res = simFund(state.sim, terms, pubKeyHash, nowSeconds(), { nonce });
+      if (!res.ok) {
+        const hint =
+          res.error === "LamportKeyAlreadyUsed"
+            ? " This one-time key already produced a proof. Generate a fresh keypair."
+            : res.error === "InvoiceAlreadyExists"
+              ? " Use a new invoice ID."
+              : "";
+        updateEscrowUI(`REVERT ${res.error}() for ${terms.invoiceId}.${hint}`, false);
         return;
       }
-      state.usedNonces.add(nonce);
-      state.fundedTerms = { ...terms, pubKeyHash: state.keypair.pubKeyHash };
-      state.escrowStatus = "Funded";
+      state.currentInvoiceId = terms.invoiceId;
       document.getElementById("st-nonce").textContent = nonce;
-      document.getElementById("st-pkhash").textContent = state.keypair.pubKeyHash;
+      document.getElementById("st-pkhash").textContent = pubKeyHash;
       document.getElementById("st-sigdigest").textContent = "-";
       updateEscrowUI(
         `Simulated local EIP-3009 fund for ${terms.invoiceId}. Nonce binds merchant, expiresAt, and pqcPubKeyHash. This page did not broadcast.`,
@@ -347,44 +438,54 @@ function bootUi() {
   });
 
   document.getElementById("btn-release-pqc").addEventListener("click", async () => {
-    if (state.escrowStatus !== "Funded") {
-      updateEscrowUI("REVERT InvalidStatus: Invoice must be Funded before release.", false);
+    if (!state.currentInvoiceId || currentStatus() !== "Funded") {
+      updateEscrowUI("REVERT InvalidStatus(): Invoice must be Funded before release.", false);
       return;
     }
-    const terms = state.fundedTerms || state.terms;
-    const commitment = encodeInvoiceCommitment(terms);
-    const expectedDigest = await sha256(commitment);
+    const inv = state.sim.invoices.get(invoiceKey(state.currentInvoiceId));
+    const expectedDigest = await sha256(encodeInvoiceCommitment(inv));
     const digestMatches = bytesEqual(expectedDigest, state.signature.msgDigest);
-    const ok = digestMatches && (await verifyCurrentSignature());
-    if (!ok) {
-      updateEscrowUI(
-        "REVERT InvalidLamportProof: signature is not the invoice commitment (invoiceId, amount, payer, merchant, chainId, escrow).",
-        false,
-      );
+    const proofValid = digestMatches && (await verifyCurrentSignature());
+    const res = simRelease(state.sim, state.currentInvoiceId, {
+      pubKeyHash: state.keypair.pubKeyHash,
+      proofValid,
+    });
+    if (!res.ok) {
+      const detail =
+        res.error === "InvalidLamportProof"
+          ? " The signature does not cover this invoice commitment (invoiceId, amount, payer, merchant, chainId, escrow)."
+          : res.error === "LamportKeyAlreadyUsed"
+            ? " A second proof from a one-time key would leak preimages for both bit values."
+            : "";
+      updateEscrowUI(`REVERT ${res.error}().${detail}`, false);
       return;
     }
-    state.escrowStatus = "Released";
     document.getElementById("st-sigdigest").textContent = state.signature.sigDigest;
     updateEscrowUI(
-      `Simulated local Lamport release. Proof matched the on-chain invoice commitment. This page did not broadcast.`,
+      `Simulated local Lamport release. Proof matched the on-chain invoice commitment and key ${state.keypair.pubKeyHash.slice(0, 18)}... is now consumed. This page did not broadcast.`,
       true,
     );
   });
 
   document.getElementById("btn-refund").addEventListener("click", () => {
-    if (state.escrowStatus !== "Funded") {
-      updateEscrowUI("REVERT InvalidStatus: Only Funded invoices can be refunded.", false);
+    if (!state.currentInvoiceId) {
+      updateEscrowUI("REVERT InvalidStatus(): Only Funded invoices can be refunded.", false);
       return;
     }
-    const expiresAt = Number(document.getElementById("expires-at").value || "0");
-    const now = Math.floor(Date.now() / 1000);
-    if (now < expiresAt) {
-      updateEscrowUI(`REVERT NotExpired: now ${now} < expiresAt ${expiresAt}.`, false);
+    const inv = state.sim.invoices.get(invoiceKey(state.currentInvoiceId));
+    const now = nowSeconds();
+    const res = simRefund(state.sim, state.currentInvoiceId, now);
+    if (!res.ok) {
+      updateEscrowUI(
+        res.error === "NotExpired"
+          ? `REVERT NotExpired(): now ${now} < stored expiresAt ${inv.expiresAt}.`
+          : "REVERT InvalidStatus(): Only Funded invoices can be refunded.",
+        false,
+      );
       return;
     }
-    state.escrowStatus = "Refunded";
     updateEscrowUI(
-      `Simulated local refund. now ${now} >= expiresAt ${expiresAt}. This page did not broadcast.`,
+      `Simulated local refund. now ${now} >= stored expiresAt ${inv.expiresAt}. This page did not broadcast.`,
       true,
     );
   });
@@ -440,23 +541,31 @@ function bootUi() {
             pubKeyHash: state.keypair.pubKeyHash,
           }),
         );
-        const already = state.usedNonces.has(honest);
-        state.usedNonces.add(honest);
-        const replayBlocked = state.usedNonces.has(honest);
+        // Scratch simulator: lab scenarios never touch the live escrow state above.
+        const scratch = createEscrowSim();
+        const pubKeyHash = state.keypair.pubKeyHash;
+        const first = simFund(scratch, terms, pubKeyHash, nowSeconds(), { nonce: honest });
+        const replay = simFund(scratch, terms, pubKeyHash, nowSeconds(), { nonce: honest });
+        const replayBlocked = first.ok && replay.error === "InvoiceAlreadyExists" && scratch.usedNonces.has(honest);
         const distinct = honest !== hijack && honest !== later;
         out.className = distinct && replayBlocked ? "output pass" : "output fail";
         out.textContent =
           distinct && replayBlocked
-            ? `BLOCKED AS EXPECTED: AuthorizationUsed() — nonce ${honest} is consumed${already ? " (already funded)" : ""}. A substituted merchant yields ${hijack}, which this authorization does not cover.`
-            : "UNEXPECTED PASS";
+            ? `BLOCKED AS EXPECTED: replaying the funded authorization reverts InvoiceAlreadyExists(), and the token has marked nonce ${honest} used. A substituted merchant yields nonce ${hijack}, so the payer's signature fails InvalidSigner().`
+            : `UNEXPECTED: ${first.ok ? replay.error || "replay accepted" : first.error}`;
       } else if (sc === "premature-refund") {
-        const expiresAt = Number(document.getElementById("expires-at").value || "0");
-        const now = Math.floor(Date.now() / 1000);
-        const blocked = now < expiresAt;
+        const terms = readTerms();
+        const scratch = createEscrowSim();
+        const now = nowSeconds();
+        const funded = simFund(scratch, terms, state.keypair.pubKeyHash, now);
+        const refund = funded.ok ? simRefund(scratch, terms.invoiceId, now) : funded;
+        const blocked = !refund.ok && (refund.error === "NotExpired" || refund.error === "InvalidExpiry");
         out.className = blocked ? "output pass" : "output fail";
-        out.textContent = blocked
-          ? `BLOCKED AS EXPECTED: NotExpired() — now ${now} < expiresAt ${expiresAt}.`
-          : `NOT BLOCKED: now ${now} >= expiresAt ${expiresAt}. Refund would be allowed.`;
+        out.textContent = !blocked
+          ? `NOT BLOCKED: refund accepted at now ${now}.`
+          : refund.error === "NotExpired"
+            ? `BLOCKED AS EXPECTED: NotExpired() — now ${now} < stored expiresAt ${terms.expiresAt}.`
+            : `BLOCKED AS EXPECTED: InvalidExpiry() — expiresAt ${terms.expiresAt} is not in the future, so the invoice cannot be funded and instantly refunded.`;
       }
     });
   });

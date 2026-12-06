@@ -488,4 +488,75 @@ contract PqcInvoiceEscrowTest {
         vm.expectRevert(PqcInvoiceEscrow.InvalidStatus.selector);
         escrow.release(invoiceId, keccak256("late-sig"));
     }
+
+    /// An invoice funded with an expiry at or before `now` is refundable in the same block.
+    /// A payer could show the merchant a valid `InvoiceFunded` event and claw the funds back
+    /// before the merchant's Lamport release lands, so funding must require a future expiry.
+    function test_RevertWhen_FundWithExpiryNotInFuture() public {
+        vm.warp(1_800_000_000);
+        (, , bytes32[256] memory pk0, bytes32[256] memory pk1) = _makeLamport(keccak256("seed-past-expiry"));
+        bytes32 pubHash = escrow.computeLamportPubKeyHash(pk0, pk1);
+
+        vm.prank(payer);
+        tusd8.approve(address(escrow), 2_000_000);
+
+        vm.prank(payer);
+        vm.expectRevert(PqcInvoiceEscrow.InvalidExpiry.selector);
+        escrow.fund(keccak256("inv-past"), merchant, 1_000_000, uint64(block.timestamp - 1), pubHash);
+
+        vm.prank(payer);
+        vm.expectRevert(PqcInvoiceEscrow.InvalidExpiry.selector);
+        escrow.fund(keccak256("inv-now"), merchant, 1_000_000, uint64(block.timestamp), pubHash);
+
+        vm.prank(payer);
+        vm.expectRevert(PqcInvoiceEscrow.InvalidExpiry.selector);
+        escrow.fund(keccak256("inv-zero-expiry"), merchant, 1_000_000, 0, pubHash);
+
+        // Gasless path enforces the same rule before the token pulls funds.
+        bytes32 invoiceId = keccak256("inv-past-gasless");
+        uint64 pastExpiry = uint64(block.timestamp - 1);
+        uint256 validBefore = block.timestamp + 1 hours;
+        bytes32 nonce = escrow.authorizationNonce(invoiceId, payer, merchant, 1_000_000, pastExpiry, pubHash);
+        (uint8 v, bytes32 r, bytes32 s) = _signReceiveAuth(PAYER_PK, address(escrow), 1_000_000, 0, validBefore, nonce);
+        vm.expectRevert(PqcInvoiceEscrow.InvalidExpiry.selector);
+        escrow.fundWithAuthorization(invoiceId, payer, merchant, 1_000_000, pastExpiry, pubHash, 0, validBefore, v, r, s);
+
+        assert(tusd8.balanceOf(address(escrow)) == 0);
+
+        // One second in the future is accepted.
+        vm.prank(payer);
+        escrow.fund(keccak256("inv-future"), merchant, 1_000_000, uint64(block.timestamp + 1), pubHash);
+        assert(escrow.getInvoice(keccak256("inv-future")).status == PqcInvoiceEscrow.Status.Funded);
+    }
+
+    /// `release()` is the ECDSA-only escape hatch. It must not be indistinguishable on-chain
+    /// from a verified Lamport release, otherwise an indexer or dashboard that reads
+    /// `pqcSigDigest` would report an arbitrary merchant-chosen value as a PQC proof.
+    function test_ReleaseWithoutProofIsDistinguishableFromLamportRelease() public {
+        (bytes32[256] memory sk0, bytes32[256] memory sk1, bytes32[256] memory pk0, bytes32[256] memory pk1) =
+            _makeLamport(keccak256("seed-verified-flag"));
+        bytes32 pubHash = escrow.computeLamportPubKeyHash(pk0, pk1);
+        bytes32 verifiedId = keccak256("inv-verified");
+        bytes32 ecdsaId = keccak256("inv-ecdsa-only");
+        uint64 expiry = uint64(block.timestamp + 1 days);
+
+        vm.prank(payer);
+        tusd8.approve(address(escrow), 2_000_000);
+        vm.prank(payer);
+        escrow.fund(verifiedId, merchant, 1_000_000, expiry, pubHash);
+        vm.prank(payer);
+        escrow.fund(ecdsaId, merchant, 1_000_000, expiry, pubHash);
+
+        vm.prank(merchant);
+        escrow.release(ecdsaId, keccak256("not-a-lamport-proof"));
+        assert(!escrow.releasedWithLamportProof(ecdsaId));
+        // The ECDSA path does not consume the key, so the honest proof still settles.
+        assert(!escrow.lamportKeyConsumed(pubHash));
+
+        bytes32[256] memory preimages = _signLamport(escrow.invoiceMessageDigest(verifiedId), sk0, sk1);
+        vm.prank(merchant);
+        escrow.releaseWithLamportProof(verifiedId, preimages, pk0, pk1);
+        assert(escrow.releasedWithLamportProof(verifiedId));
+        assert(tusd8.balanceOf(merchant) == 2_000_000);
+    }
 }

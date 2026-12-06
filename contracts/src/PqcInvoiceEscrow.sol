@@ -49,6 +49,10 @@ contract PqcInvoiceEscrow {
     /// @notice Lamport keys are one-time. A key that has produced an on-chain proof can never sign or be funded again.
     mapping(bytes32 pqcPubKeyHash => bool) public lamportKeyConsumed;
 
+    /// @notice True only when the invoice was settled by `releaseWithLamportProof`.
+    /// `release()` stores a merchant-chosen digest that is NOT a verified Lamport proof.
+    mapping(bytes32 invoiceId => bool) public releasedWithLamportProof;
+
     event InvoiceFunded(
         bytes32 indexed invoiceId,
         address indexed payer,
@@ -57,12 +61,16 @@ contract PqcInvoiceEscrow {
         bytes32 pqcPubKeyHash,
         uint64 expiresAt
     );
+    /// @notice Emitted only after an on-chain Lamport-SHA256 proof verified against the invoice commitment.
     event InvoiceReleased(bytes32 indexed invoiceId, bytes32 pqcSigDigest);
+    /// @notice Emitted by the ECDSA-only `release()` escape hatch. `pqcSigDigest` is unverified.
+    event InvoiceReleasedWithoutProof(bytes32 indexed invoiceId, bytes32 pqcSigDigest);
     event InvoiceRefunded(bytes32 indexed invoiceId, address indexed payer, uint256 amount);
 
     error ZeroAddress();
     error ZeroAmount();
     error ZeroCommitment();
+    error InvalidExpiry();
     error InvoiceAlreadyExists();
     error InvalidStatus();
     error NotMerchant();
@@ -110,6 +118,7 @@ contract PqcInvoiceEscrow {
         );
     }
 
+    /// @notice ECDSA-only escape hatch. Settles without a Lamport proof and is reported as unverified.
     function release(bytes32 invoiceId, bytes32 pqcSigDigest) external {
         Invoice storage inv = _invoices[invoiceId];
         if (inv.status != Status.Funded) revert InvalidStatus();
@@ -118,7 +127,7 @@ contract PqcInvoiceEscrow {
 
         inv.pqcSigDigest = pqcSigDigest;
         inv.status = Status.Released;
-        emit InvoiceReleased(invoiceId, pqcSigDigest);
+        emit InvoiceReleasedWithoutProof(invoiceId, pqcSigDigest);
 
         if (!token.transfer(inv.merchant, inv.amount)) revert TransferFailed();
     }
@@ -142,6 +151,7 @@ contract PqcInvoiceEscrow {
         bytes32 messageDigest = invoiceMessageDigest(invoiceId);
         bytes32 sigDigest = verifyLamportProof(messageDigest, preimages, pk0, pk1);
         lamportKeyConsumed[pubKeyHash] = true;
+        releasedWithLamportProof[invoiceId] = true;
         inv.pqcSigDigest = sigDigest;
         inv.status = Status.Released;
         emit InvoiceReleased(invoiceId, sigDigest);
@@ -241,6 +251,9 @@ contract PqcInvoiceEscrow {
         if (payer == address(0) || merchant == address(0)) revert ZeroAddress();
         if (amount == 0) revert ZeroAmount();
         if (pqcPubKeyHash == bytes32(0)) revert ZeroCommitment();
+        // An already-expired invoice is refundable in the same block, which lets a payer
+        // claw funds back after the merchant has acted on InvoiceFunded.
+        if (expiresAt <= block.timestamp) revert InvalidExpiry();
         if (lamportKeyConsumed[pqcPubKeyHash]) revert LamportKeyAlreadyUsed();
         if (_invoices[invoiceId].status != Status.None) revert InvoiceAlreadyExists();
 

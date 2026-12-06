@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from dataclasses import dataclass
+
+_BYTES32_HEX = re.compile(r"0[xX][0-9a-fA-F]{64}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +56,9 @@ def generate_lamport_keypair(*, seed: bytes | None = None) -> LamportKeypair:
     pk1_list: list[bytes] = []
 
     master = seed if seed is not None else os.urandom(32)
+    if not isinstance(master, bytes) or len(master) < 32:
+        # Every secret preimage derives from the seed, so the key is only as strong as it.
+        raise ValueError("seed must be at least 32 bytes")
     for idx in range(256):
         s0 = _sha256(master + idx.to_bytes(2, "big") + b"\x00")
         s1 = _sha256(master + idx.to_bytes(2, "big") + b"\x01")
@@ -264,15 +270,16 @@ def _parse_bytes32(value: str | bytes, field: str) -> bytes:
 
 
 def invoice_id_to_bytes32(invoice_id: str | bytes) -> bytes:
-    """Match the escrow: a 0x+64 hex id is the bytes32, otherwise keccak256(utf-8)."""
+    """Match the escrow and web/app.js: exactly 0x/0X + 64 hex digits is the bytes32 itself,
+    any other non-empty string is keccak256(utf-8) of the string as given (no trimming)."""
     if isinstance(invoice_id, bytes):
         if len(invoice_id) != 32:
             raise ValueError("invoice id must be 32 bytes")
         return invoice_id
     if not isinstance(invoice_id, str) or invoice_id == "":
         raise ValueError("invoice id must be a non-empty string or 32 bytes")
-    if invoice_id.startswith(("0x", "0X")) and len(invoice_id) == 66:
-        return _parse_bytes32(invoice_id, "invoice id")
+    if _BYTES32_HEX.fullmatch(invoice_id):
+        return bytes.fromhex(invoice_id[2:])
     return keccak256(invoice_id.encode("utf-8"))
 
 
@@ -298,6 +305,9 @@ def authorization_nonce(
         raise ValueError("amount must be positive")
     chain = _require_uint(chain_id, "chain_id")
     expires = _require_uint(expires_at, "expires_at")
+    if expires >= 2**64:
+        # The escrow ABI is `uint64 expiresAt`; a larger value can never be submitted.
+        raise ValueError("expires_at must fit in uint64")
     encoded = b"".join(
         (
             _word_uint(chain),
