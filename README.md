@@ -54,29 +54,31 @@ flowchart LR
 ```bash
 cd contracts
 forge test --offline -vv
-# Expected: 16 passed, 0 failed (15 unit/adversarial tests + 1 stateful invariant suite: 256 runs, 8,192 calls, 0 reverts)
+# Expected: 18 passed, 0 failed (17 unit/adversarial tests + 1 stateful invariant suite: 256 runs, 8,192 calls, 0 reverts)
 ```
 
 ### 2. Run Python PQC Verifier Adversarial Suite
 
 ```bash
 PYTHONPATH=. uv run --with pytest pytest -q
-# Expected: 33 passed in <0.1s (Python 3.11+ required for @dataclass(slots=True))
+# Expected: 40 passed (Python 3.11+ required for @dataclass(slots=True); Node 20+ runs the browser parity checks)
+node --test tests/web/escrow_sim.test.mjs
+# Expected: 6 passed (browser escrow simulator mirrors every PqcInvoiceEscrow revert)
 ```
 
 ### 3. Dry-Run QDay Chain `44005` Deployment (No Broadcast)
 
 ```bash
 PRIVATE_KEY=0x<THROWAWAY_TESTNET_KEY> RPC_URL=https://rpc-test.qday.info ./scripts/deploy_aevum.sh --dry-run
-# Simulates DeployPqcInvoiceEscrow against live Chain 44005 RPC (~1,244,045 gas)
+# Simulates DeployPqcInvoiceEscrow against live Chain 44005 RPC (~1,276,358 gas)
 ```
 
 ---
 
 ## Verification Summary
 
-- **Foundry (`evm_version = "shanghai"`)**: `16/16` tests passing (`forge test --offline`: `15` unit & adversarial tests + `1` stateful handler invariant suite with `256` runs / `8,192` calls, `0` reverts, proving escrow accounting conservation, no double-settlement, timelock enforcement, tampered Lamport proof rejection, unbound digest rejection, one-time Lamport key reuse rejection (`LamportKeyAlreadyUsed`), and relayer substitution of merchant/expiry/pubkey hash/payer/amount reverting `InvalidSigner`)
-- **Python PQC Verifier**: `33/33` adversarial tests passing (`pytest -q`, including the one-time signing guard `LamportKeyReuseError`), including static ABI cast-vector parity against Solidity
+- **Foundry (`evm_version = "shanghai"`)**: `18/18` tests passing (`forge test --offline`: `17` unit & adversarial tests + `1` stateful handler invariant suite with `256` runs / `8,192` calls, `0` reverts, proving escrow accounting conservation, no double-settlement, timelock enforcement, future-only expiry at funding (`InvalidExpiry`), tampered Lamport proof rejection, unbound digest rejection, one-time Lamport key reuse rejection (`LamportKeyAlreadyUsed`), on-chain separation of verified Lamport releases from the ECDSA-only `release()` path (`releasedWithLamportProof`, `InvoiceReleasedWithoutProof`), and relayer substitution of merchant/expiry/pubkey hash/payer/amount reverting `InvalidSigner`)
+- **Python PQC Verifier**: `40/40` adversarial tests passing (`pytest -q`, including the one-time signing guard `LamportKeyReuseError`, 256-bit minimum seeds, `uint64` expiry bounds), including static ABI cast-vector parity against Solidity and byte-for-byte invoice-id / commitment / nonce parity against the browser demo (`web/app.js`)
 - **Slither**: `0` High / `0` Medium findings (`--fail-medium` exit `0`)
 - **Gitleaks**: `0` secrets detected
 

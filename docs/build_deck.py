@@ -133,7 +133,7 @@ def build_html() -> str:
     <div class="grid-4">
       <div class="card card-emerald">
         <div class="kpi-val emerald">16 / 16</div>
-        <div class="kpi-label">Foundry tests PASS (15 unit + 8,192-call invariant, Shanghai EVM)</div>
+        <div class="kpi-label">Foundry tests PASS (17 unit + 8,192-call invariant, Shanghai EVM)</div>
       </div>
       <div class="card card-purple">
         <div class="kpi-val">33 / 33</div>
@@ -260,14 +260,14 @@ def build_html() -> str:
   </div>
 </section>
 
-<!-- SLIDE 5: FORGE 16/16 SHANGHAI + PYTEST 33/33 + SLITHER 0 H/M + CHAIN 44005 PROOF -->
+<!-- SLIDE 5: FORGE 18/18 SHANGHAI + PYTEST 40/40 + SLITHER 0 H/M + CHAIN 44005 PROOF -->
 <section class="slide">
   <div class="topbar">
     <span class="tag tag-emerald">05 · Verification &amp; Chain 44005 Proof</span>
     <span class="slide-num">05 / 06</span>
   </div>
   <div>
-    <h2>Foundry 16/16 (Shanghai) + Pytest 33/33 + Slither 0 H/M + QDay Dry-Run</h2>
+    <h2>Foundry 18/18 (Shanghai) + Pytest 40/40 + Slither 0 H/M + QDay Dry-Run</h2>
     <p class="subtitle">Verified offline with Foundry (<code>solc 0.8.28</code>, <code>evm_version = "shanghai"</code>), Python pytest, Slither, and live QDay Chain <code>44005</code> RPC.</p>
   </div>
   <div class="grid-2" style="margin-top:10px; align-items:stretch;">
@@ -279,8 +279,8 @@ def build_html() -> str:
       <div class="card card-emerald">
         <div class="card-title" style="color:#6ee7b7;">Test &amp; Static Analysis Proof</div>
         <ul class="clean emerald">
-          <li><strong>Foundry (<code>forge test --offline</code>):</strong> <code>16/16</code> passing (15 unit/adversarial tests + 1 stateful invariant suite: 256 runs / 8,192 calls, 0 reverts).</li>
-          <li><strong>Python PQC Verifier (<code>pytest -q</code>):</strong> <code>33/33</code> passing (8-word EIP-3009 nonce binding &amp; canonical SHA-256 invoice commitment parity).</li>
+          <li><strong>Foundry (<code>forge test --offline</code>):</strong> <code>18/18</code> passing (17 unit/adversarial tests + 1 stateful invariant suite: 256 runs / 8,192 calls, 0 reverts).</li>
+          <li><strong>Python PQC Verifier (<code>pytest -q</code>):</strong> <code>40/40</code> passing (8-word EIP-3009 nonce binding &amp; canonical SHA-256 invoice commitment parity).</li>
           <li><strong>Slither &amp; Gitleaks:</strong> <code>0</code> High / <code>0</code> Medium issues on <code>PqcInvoiceEscrow.sol</code>; <code>0</code> secrets leaked.</li>
         </ul>
       </div>
@@ -288,7 +288,7 @@ def build_html() -> str:
         <div class="card-title" style="color:#e9d5ff;">Live QDay Chain <code>44005</code> RPC &amp; Deploy Dry-Run</div>
         <ul class="clean">
           <li><strong>RPC Endpoint:</strong> <code>https://rpc-test.qday.info</code> live (<code>eth_chainId = 0xabe5</code>); <code>PqcInvoiceEscrow</code> not yet broadcast.</li>
-          <li><strong>Turnkey Script:</strong> <code>scripts/deploy_aevum.sh --dry-run</code> simulation passed (<code>PqcInvoiceEscrow</code>, <code>1,244,045</code> gas).</li>
+          <li><strong>Turnkey Script:</strong> <code>scripts/deploy_aevum.sh --dry-run</code> simulation passed (<code>PqcInvoiceEscrow</code>, <code>1,276,358</code> gas).</li>
           <li><strong>Stablecoin Target:</strong> <code>tUSD8</code> at <code>0x456569838f1d43009A91ebA4263147Afd7233483</code>.</li>
         </ul>
       </div>
