@@ -39,12 +39,18 @@ h1 { margin: 0; font-size: 1.25rem; }
   color: var(--muted);
 }
 .badge.ok { border-color: rgba(34, 197, 94, 0.4); color: var(--ok); }
+a.badge.link {
+  text-decoration: none;
+  color: var(--accent);
+  border-color: rgba(56, 189, 248, 0.4);
+}
+a.badge.link:hover { background: rgba(56, 189, 248, 0.12); }
 .grid {
   max-width: 1120px;
   margin: 1.75rem auto;
   padding: 0 1.5rem;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
   gap: 1.25rem;
 }
 .card {
@@ -52,12 +58,13 @@ h1 { margin: 0; font-size: 1.25rem; }
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 1.25rem;
+  min-width: 0;
 }
 .span-2 { grid-column: 1 / -1; }
 h2 { margin: 0 0 0.4rem; font-size: 1.05rem; color: var(--accent); }
 .hint { margin: 0 0 1rem; font-size: 0.85rem; color: var(--muted); }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
-label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.75rem; }
+label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.75rem; min-width: 0; }
 input {
   width: 100%;
   margin-top: 0.25rem;
@@ -68,6 +75,10 @@ input {
   color: var(--text);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.85rem;
+}
+input:focus-visible, button:focus-visible, a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .actions, .lab-grid { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-bottom: 0.9rem; }
 button {
@@ -103,3 +114,10 @@ button:hover { filter: brightness(1.1); }
 }
 .output.pass { border-color: rgba(34, 197, 94, 0.45); color: #86efac; }
 .output.fail { border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
+@media (max-width: 640px) {
+  .topbar { padding: 1rem; }
+  .grid { margin: 1rem auto; padding: 0 0.85rem; gap: 1rem; }
+  .card { padding: 1rem; }
+  .form-row { grid-template-columns: 1fr; gap: 0; }
+  .actions button, .lab-grid button { width: 100%; text-align: left; }
+}
