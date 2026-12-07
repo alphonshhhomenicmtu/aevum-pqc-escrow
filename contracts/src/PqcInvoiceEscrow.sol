@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-pragma solidity ^0.8.24;
+pragma solidity 0.8.28;
 
 /// @notice Minimal ERC-20 interface for tUSD8 on QDay Aevum Testnet (Shanghai EVM).
 interface IERC20Minimal {
@@ -42,7 +42,13 @@ contract PqcInvoiceEscrow {
         Status status;
     }
 
+    uint256 private constant LAMPORT_BITS = 256;
+    uint256 private constant NOT_ENTERED = 1;
+    uint256 private constant ENTERED = 2;
+
     IERC20Minimal public immutable token;
+
+    uint256 private _locked = NOT_ENTERED;
 
     mapping(bytes32 invoiceId => Invoice) private _invoices;
 
@@ -79,6 +85,14 @@ contract PqcInvoiceEscrow {
     error InvalidLamportProof();
     error LamportKeyAlreadyUsed();
     error TransferFailed();
+    error ReentrantCall();
+
+    modifier nonReentrant() {
+        if (_locked != NOT_ENTERED) revert ReentrantCall();
+        _locked = ENTERED;
+        _;
+        _locked = NOT_ENTERED;
+    }
 
     constructor(address token_) {
         if (token_ == address(0)) revert ZeroAddress();
@@ -91,9 +105,9 @@ contract PqcInvoiceEscrow {
         uint256 amount,
         uint64 expiresAt,
         bytes32 pqcPubKeyHash
-    ) external {
+    ) external nonReentrant {
         _createInvoice(invoiceId, msg.sender, merchant, amount, expiresAt, pqcPubKeyHash);
-        if (!token.transferFrom(msg.sender, address(this), amount)) revert TransferFailed();
+        _safeTransferFrom(msg.sender, address(this), amount);
     }
 
     function fundWithAuthorization(
@@ -108,7 +122,7 @@ contract PqcInvoiceEscrow {
         uint8 v,
         bytes32 r,
         bytes32 s
-    ) external {
+    ) external nonReentrant {
         // EIP-3009 signs only from/to/value/window/nonce. The nonce commits every
         // relayer-supplied term so merchant, expiry, and the Lamport key cannot be swapped.
         bytes32 nonce = authorizationNonce(invoiceId, from, merchant, amount, expiresAt, pqcPubKeyHash);
@@ -119,7 +133,7 @@ contract PqcInvoiceEscrow {
     }
 
     /// @notice ECDSA-only escape hatch. Settles without a Lamport proof and is reported as unverified.
-    function release(bytes32 invoiceId, bytes32 pqcSigDigest) external {
+    function release(bytes32 invoiceId, bytes32 pqcSigDigest) external nonReentrant {
         Invoice storage inv = _invoices[invoiceId];
         if (inv.status != Status.Funded) revert InvalidStatus();
         if (msg.sender != inv.merchant) revert NotMerchant();
@@ -129,7 +143,7 @@ contract PqcInvoiceEscrow {
         inv.status = Status.Released;
         emit InvoiceReleasedWithoutProof(invoiceId, pqcSigDigest);
 
-        if (!token.transfer(inv.merchant, inv.amount)) revert TransferFailed();
+        _safeTransfer(inv.merchant, inv.amount);
     }
 
     /// @notice Release escrow when the Lamport proof signs this invoice's on-chain commitment.
@@ -138,15 +152,18 @@ contract PqcInvoiceEscrow {
         bytes32[256] calldata preimages,
         bytes32[256] calldata pk0,
         bytes32[256] calldata pk1
-    ) external {
+    ) external nonReentrant {
         Invoice storage inv = _invoices[invoiceId];
         if (inv.status != Status.Funded) revert InvalidStatus();
         if (msg.sender != inv.merchant) revert NotMerchant();
 
-        bytes32 pubKeyHash = computeLamportPubKeyHash(pk0, pk1);
-        if (pubKeyHash != inv.pqcPubKeyHash) revert InvalidLamportPubKeyHash();
+        bytes32 expectedPubKeyHash = inv.pqcPubKeyHash;
+        // Check consumed key before hashing the 16 KB public key to save gas on replays.
         // A second published signature from the same key leaks preimages for both bit values.
-        if (lamportKeyConsumed[pubKeyHash]) revert LamportKeyAlreadyUsed();
+        if (lamportKeyConsumed[expectedPubKeyHash]) revert LamportKeyAlreadyUsed();
+
+        bytes32 pubKeyHash = computeLamportPubKeyHash(pk0, pk1);
+        if (pubKeyHash != expectedPubKeyHash) revert InvalidLamportPubKeyHash();
 
         bytes32 messageDigest = invoiceMessageDigest(invoiceId);
         bytes32 sigDigest = verifyLamportProof(messageDigest, preimages, pk0, pk1);
@@ -156,10 +173,10 @@ contract PqcInvoiceEscrow {
         inv.status = Status.Released;
         emit InvoiceReleased(invoiceId, sigDigest);
 
-        if (!token.transfer(inv.merchant, inv.amount)) revert TransferFailed();
+        _safeTransfer(inv.merchant, inv.amount);
     }
 
-    function refundExpired(bytes32 invoiceId) external {
+    function refundExpired(bytes32 invoiceId) external nonReentrant {
         Invoice storage inv = _invoices[invoiceId];
         if (inv.status != Status.Funded) revert InvalidStatus();
         if (block.timestamp < inv.expiresAt) revert NotExpired();
@@ -167,7 +184,7 @@ contract PqcInvoiceEscrow {
         inv.status = Status.Refunded;
         emit InvoiceRefunded(invoiceId, inv.payer, inv.amount);
 
-        if (!token.transfer(inv.payer, inv.amount)) revert TransferFailed();
+        _safeTransfer(inv.payer, inv.amount);
     }
 
     function computeLamportPubKeyHash(bytes32[256] calldata pk0, bytes32[256] calldata pk1)
@@ -175,14 +192,17 @@ contract PqcInvoiceEscrow {
         pure
         returns (bytes32)
     {
-        bytes memory buf = new bytes(256 * 64);
-        for (uint256 i = 0; i < 256; i++) {
+        bytes memory buf = new bytes(LAMPORT_BITS * 64);
+        for (uint256 i = 0; i < LAMPORT_BITS;) {
             bytes32 p0 = pk0[i];
             bytes32 p1 = pk1[i];
             assembly {
                 let ptr := add(add(buf, 32), mul(i, 64))
                 mstore(ptr, p0)
                 mstore(add(ptr, 32), p1)
+            }
+            unchecked {
+                ++i;
             }
         }
         return sha256(buf);
@@ -193,19 +213,30 @@ contract PqcInvoiceEscrow {
         bytes32[256] calldata preimages,
         bytes32[256] calldata pk0,
         bytes32[256] calldata pk1
-    ) public pure returns (bytes32) {
+    ) public view returns (bytes32) {
         uint256 msgUint = uint256(messageDigest);
-        bytes memory sigBuf = new bytes(32 + 256 * 32);
+        bytes memory sigBuf = new bytes(32 + LAMPORT_BITS * 32);
         assembly {
             mstore(add(sigBuf, 32), messageDigest)
         }
-        for (uint256 i = 0; i < 256; i++) {
+        for (uint256 i = 0; i < LAMPORT_BITS;) {
             uint256 bit = (msgUint >> (255 - i)) & 1;
             bytes32 preimage = preimages[i];
             bytes32 expectedPk = bit == 1 ? pk1[i] : pk0[i];
-            if (sha256(abi.encodePacked(preimage)) != expectedPk) revert InvalidLamportProof();
+            bytes32 computedPk;
+            // Reuse Solidity scratch space (0x00..0x3f) for SHA-256 precompile 0x02 to avoid
+            // 256 heap allocations (~16 KB quadratic memory expansion) inside the loop.
             assembly {
+                mstore(0x00, preimage)
+                if iszero(staticcall(gas(), 0x02, 0x00, 32, 0x20, 32)) {
+                    revert(0, 0)
+                }
+                computedPk := mload(0x20)
                 mstore(add(add(sigBuf, 64), mul(i, 32)), preimage)
+            }
+            if (computedPk != expectedPk) revert InvalidLamportProof();
+            unchecked {
+                ++i;
             }
         }
         return sha256(sigBuf);
@@ -268,5 +299,20 @@ contract PqcInvoiceEscrow {
         });
 
         emit InvoiceFunded(invoiceId, payer, merchant, amount, pqcPubKeyHash, expiresAt);
+    }
+
+    function _safeTransfer(address to, uint256 amount) private {
+        address tok = address(token);
+        if (tok.code.length == 0) revert TransferFailed();
+        (bool ok, bytes memory data) = tok.call(abi.encodeWithSelector(IERC20Minimal.transfer.selector, to, amount));
+        if (!ok || (data.length != 0 && !abi.decode(data, (bool)))) revert TransferFailed();
+    }
+
+    function _safeTransferFrom(address from, address to, uint256 amount) private {
+        address tok = address(token);
+        if (tok.code.length == 0) revert TransferFailed();
+        (bool ok, bytes memory data) =
+            tok.call(abi.encodeWithSelector(IERC20Minimal.transferFrom.selector, from, to, amount));
+        if (!ok || (data.length != 0 && !abi.decode(data, (bool)))) revert TransferFailed();
     }
 }

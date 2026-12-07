@@ -49,9 +49,9 @@ TERMS = [
     {
         "invoiceId": "0X" + "cd" * 32,
         "amount": 2**128,
-        "merchant": "0x" + "AB" * 20,
+        "merchant": "0X" + "AB" * 20,
         "payer": "0x" + "0f" * 20,
-        "escrow": "0x" + "ee" * 20,
+        "escrow": "0X" + "ee" * 20,
         "chainId": 1,
         "expiresAt": 2**64 - 1,
         "pubKeyHash": "0x" + "55" * 32,

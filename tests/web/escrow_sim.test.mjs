@@ -95,3 +95,19 @@ test("replaying a funded EIP-3009 authorization reverts InvoiceAlreadyExists bef
     "AuthorizationUsed",
   );
 });
+
+test("uppercase 0X addresses match parity and 0X zero address reverts ZeroAddress", () => {
+  const sim = createEscrowSim();
+  assert.equal(
+    simFund(sim, terms({ merchant: "0X" + "00".repeat(20) }), KEY_A, NOW).error,
+    "ZeroAddress",
+  );
+  assert.equal(
+    simFund(sim, terms({ payer: "0X" + "00".repeat(20) }), KEY_A, NOW).error,
+    "ZeroAddress",
+  );
+  assert.equal(
+    simFund(sim, terms({ merchant: "0X" + "AB".repeat(20), payer: "0X" + "CD".repeat(20) }), KEY_A, NOW).ok,
+    true,
+  );
+});

@@ -78,6 +78,11 @@ def generate_lamport_keypair(*, seed: bytes | None = None) -> LamportKeypair:
     )
 
 
+def _validate_bytes32_tuple(items: tuple[bytes, ...], field: str) -> None:
+    if len(items) != 256 or any(not isinstance(p, bytes) or len(p) != 32 for p in items):
+        raise ValueError(f"{field} must contain 256 32-byte elements")
+
+
 def sign_message(keypair: LamportKeypair, message: bytes) -> LamportSignature:
     """Sign a message with a one-time Lamport keypair.
 
@@ -86,11 +91,25 @@ def sign_message(keypair: LamportKeypair, message: bytes) -> LamportSignature:
     second distinct signature therefore raises LamportKeyReuseError. Re-signing
     the same message is allowed because it reveals nothing new.
     """
+    if not isinstance(message, bytes):
+        raise ValueError("message must be bytes")
+    _validate_bytes32_tuple(keypair.sk0, "sk0")
+    _validate_bytes32_tuple(keypair.sk1, "sk1")
+    _validate_bytes32_tuple(keypair.pk0, "pk0")
+    _validate_bytes32_tuple(keypair.pk1, "pk1")
+    canonical_pub_hash = _compute_pub_key_hash(keypair.pk0, keypair.pk1)
+    try:
+        declared_pub_hash = "0x" + _parse_bytes32(keypair.pub_key_hash, "pub_key_hash").hex()
+    except ValueError as exc:
+        raise ValueError("keypair pub_key_hash is invalid") from exc
+    if declared_pub_hash != canonical_pub_hash:
+        raise ValueError("keypair pub_key_hash does not match pk0/pk1")
+
     msg_digest = _sha256(message)
-    previous = _SIGNED_DIGESTS.setdefault(keypair.pub_key_hash, msg_digest)
+    previous = _SIGNED_DIGESTS.setdefault(canonical_pub_hash, msg_digest)
     if previous != msg_digest:
         raise LamportKeyReuseError(
-            f"Lamport key {keypair.pub_key_hash} already signed 0x{previous.hex()}; generate a fresh key"
+            f"Lamport key {canonical_pub_hash} already signed 0x{previous.hex()}; generate a fresh key"
         )
     revealed: list[bytes] = []
     sig_hasher = hashlib.sha256()
@@ -118,16 +137,24 @@ def verify_signature(
     signature: LamportSignature,
 ) -> bool:
     """Verify a Lamport-SHA256 signature and its public-key commitment."""
+    if not isinstance(message, bytes):
+        return False
     if len(pk0) != 256 or len(pk1) != 256 or len(signature.revealed_preimages) != 256:
         return False
     # Fixed 32-byte elements keep pk0 || pk1 framing unambiguous, matching the bytes32[256] Solidity ABI.
     if any(not isinstance(p, bytes) or len(p) != 32 for p in (*pk0, *pk1, *signature.revealed_preimages)):
         return False
-    if _compute_pub_key_hash(pk0, pk1) != expected_pub_key_hash:
+    try:
+        expected_pk_hex = "0x" + _parse_bytes32(expected_pub_key_hash, "expected_pub_key_hash").hex()
+        sig_msg_hex = "0x" + _parse_bytes32(signature.message_digest, "message_digest").hex()
+        sig_digest_hex = "0x" + _parse_bytes32(signature.sig_digest, "sig_digest").hex()
+    except ValueError:
+        return False
+    if _compute_pub_key_hash(pk0, pk1) != expected_pk_hex:
         return False
 
     msg_digest = _sha256(message)
-    if "0x" + msg_digest.hex() != signature.message_digest:
+    if "0x" + msg_digest.hex() != sig_msg_hex:
         return False
 
     sig_hasher = hashlib.sha256()
@@ -142,7 +169,7 @@ def verify_signature(
             return False
         sig_hasher.update(preimage)
 
-    return "0x" + sig_hasher.hexdigest() == signature.sig_digest
+    return "0x" + sig_hasher.hexdigest() == sig_digest_hex
 
 
 # Keccak-f[1600] round constants and ρ offsets. Pad byte is 0x01 (Keccak-256), not NIST SHA3.
@@ -301,8 +328,8 @@ def authorization_nonce(
     chain_id: int,
 ) -> str:
     """keccak256(abi.encode(chainId, escrow, invoiceId, payer, merchant, amount, expiresAt, pqcPubKeyHash))."""
-    if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0:
-        raise ValueError("amount must be positive")
+    if isinstance(amount, bool) or not isinstance(amount, int) or amount <= 0 or amount >= 2**256:
+        raise ValueError("amount must be positive and fit in uint256")
     chain = _require_uint(chain_id, "chain_id")
     expires = _require_uint(expires_at, "expires_at")
     if expires >= 2**64:
@@ -333,8 +360,8 @@ def build_invoice_commitment(
     escrow: str,
 ) -> bytes:
     """abi.encode(invoiceId, amount, payer, merchant, chainId, escrow). sign_message sha256s these bytes."""
-    if isinstance(amount_tusd8, bool) or not isinstance(amount_tusd8, int) or amount_tusd8 <= 0:
-        raise ValueError("amount_tusd8 must be positive")
+    if isinstance(amount_tusd8, bool) or not isinstance(amount_tusd8, int) or amount_tusd8 <= 0 or amount_tusd8 >= 2**256:
+        raise ValueError("amount_tusd8 must be positive and fit in uint256")
     chain = _require_uint(chain_id, "chain_id")
     return b"".join(
         (

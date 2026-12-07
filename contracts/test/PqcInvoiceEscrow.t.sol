@@ -559,4 +559,290 @@ contract PqcInvoiceEscrowTest {
         assert(escrow.releasedWithLamportProof(verifiedId));
         assert(tusd8.balanceOf(merchant) == 2_000_000);
     }
+
+    function test_RevertWhen_ZeroCommitmentAndExactExpiryBoundary() public {
+        vm.warp(1_800_000_000);
+        vm.prank(payer);
+        vm.expectRevert(PqcInvoiceEscrow.ZeroCommitment.selector);
+        escrow.fund(keccak256("inv-zero-pk"), merchant, 1_000_000, uint64(block.timestamp + 60), bytes32(0));
+
+        // Exact expiry boundary: expiresAt - 1 must revert NotExpired; expiresAt must succeed.
+        bytes32 invoiceId = keccak256("inv-boundary");
+        uint64 expiry = uint64(block.timestamp + 60);
+        vm.prank(payer);
+        tusd8.approve(address(escrow), 1_000_000);
+        vm.prank(payer);
+        escrow.fund(invoiceId, merchant, 1_000_000, expiry, keccak256("pk-boundary"));
+
+        vm.warp(expiry - 1);
+        vm.expectRevert(PqcInvoiceEscrow.NotExpired.selector);
+        escrow.refundExpired(invoiceId);
+
+        vm.warp(expiry);
+        escrow.refundExpired(invoiceId);
+        assert(escrow.getInvoice(invoiceId).status == PqcInvoiceEscrow.Status.Refunded);
+    }
+
+    function test_RevertWhen_MalleableEIP3009SignatureReplaysInvoice() public {
+        (, , bytes32[256] memory pk0, bytes32[256] memory pk1) = _makeLamport(keccak256("seed-malleable"));
+        bytes32 pubHash = escrow.computeLamportPubKeyHash(pk0, pk1);
+        bytes32 invoiceId = keccak256("inv-malleable");
+        uint64 expiry = uint64(block.timestamp + 1 days);
+        uint256 validBefore = block.timestamp + 1 hours;
+        bytes32 nonce = escrow.authorizationNonce(invoiceId, payer, merchant, 2_000_000, expiry, pubHash);
+
+        (uint8 v, bytes32 r, bytes32 s) = _signReceiveAuth(
+            PAYER_PK, address(escrow), 2_000_000, 0, validBefore, nonce
+        );
+
+        escrow.fundWithAuthorization(
+            invoiceId, payer, merchant, 2_000_000, expiry, pubHash, 0, validBefore, v, r, s
+        );
+
+        // Compute the EIP-2 complementary malleable ECDSA signature (v', r, N - s).
+        uint256 secp256k1N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
+        uint8 vAlt = v == 27 ? 28 : 27;
+        bytes32 sAlt = bytes32(secp256k1N - uint256(s));
+
+        vm.expectRevert(PqcInvoiceEscrow.InvoiceAlreadyExists.selector);
+        escrow.fundWithAuthorization(
+            invoiceId, payer, merchant, 2_000_000, expiry, pubHash, 0, validBefore, vAlt, r, sAlt
+        );
+    }
+
+    function test_RevertWhen_ReentrancyDuringFundOrRelease() public {
+        ReentrantMockToken hookToken = new ReentrantMockToken();
+        PqcInvoiceEscrow guarded = new PqcInvoiceEscrow(address(hookToken));
+        hookToken.setTarget(guarded);
+
+        // Seed honest escrow funds from another payer so a reentrant drain would steal them.
+        address victim = address(0xCAFE);
+        hookToken.mint(victim, 10_000_000);
+        vm.prank(victim);
+        guarded.fund(keccak256("inv-victim"), merchant, 10_000_000, uint64(block.timestamp + 1 days), keccak256("pk-v"));
+
+        // Malicious payer arms a callback during transferFrom that tries to re-enter release() on the
+        // invoice currently being funded. nonReentrant must block it with ReentrantCall.
+        bytes32 attackId = keccak256("inv-reenter");
+        hookToken.mint(payer, 5_000_000);
+        hookToken.armAttack(attackId, true);
+        vm.prank(payer);
+        vm.expectRevert(PqcInvoiceEscrow.TransferFailed.selector);
+        guarded.fund(attackId, payer, 5_000_000, uint64(block.timestamp + 1 days), keccak256("pk-a"));
+        assert(hookToken.balanceOf(address(guarded)) == 10_000_000);
+
+        // Verify explicitly without rollback: attempt direct re-entry that catches ReentrantCall
+        // and continues honest transfer, asserting the inner call reverted with ReentrantCall.
+        hookToken.armAttack(attackId, false);
+        hookToken.armProbe(attackId);
+        vm.prank(payer);
+        guarded.fund(attackId, payer, 5_000_000, uint64(block.timestamp + 1 days), keccak256("pk-a2"));
+        assert(hookToken.lastReentrancyBlocked());
+        assert(hookToken.balanceOf(address(guarded)) == 15_000_000);
+
+        // Probe re-entry during release transfer as well.
+        hookToken.armProbe(attackId);
+        vm.prank(payer);
+        guarded.release(attackId, keccak256("sig-a2"));
+        assert(hookToken.lastReentrancyBlocked());
+        assert(hookToken.balanceOf(address(guarded)) == 10_000_000);
+    }
+
+    function test_SafeERC20_VoidReturnFalseReturnAndEOAToken() public {
+        // 1. USDT-style non-standard token with no bool return value succeeds cleanly.
+        VoidReturnToken voidTok = new VoidReturnToken();
+        PqcInvoiceEscrow voidEscrow = new PqcInvoiceEscrow(address(voidTok));
+        voidTok.mint(payer, 4_000_000);
+        bytes32 inv1 = keccak256("inv-void-rel");
+        bytes32 inv2 = keccak256("inv-void-ref");
+        uint64 exp = uint64(block.timestamp + 1 hours);
+
+        vm.prank(payer);
+        voidEscrow.fund(inv1, merchant, 2_000_000, exp, keccak256("pk-v1"));
+        vm.prank(merchant);
+        voidEscrow.release(inv1, keccak256("sig-v1"));
+        assert(voidTok.balanceOf(merchant) == 2_000_000);
+
+        vm.prank(payer);
+        voidEscrow.fund(inv2, merchant, 2_000_000, exp, keccak256("pk-v2"));
+        vm.warp(exp);
+        voidEscrow.refundExpired(inv2);
+        assert(voidTok.balanceOf(payer) == 2_000_000);
+
+        // 2. Token returning false reverts TransferFailed.
+        FalseReturnToken badTok = new FalseReturnToken();
+        PqcInvoiceEscrow badEscrow = new PqcInvoiceEscrow(address(badTok));
+        vm.prank(payer);
+        vm.expectRevert(PqcInvoiceEscrow.TransferFailed.selector);
+        badEscrow.fund(keccak256("inv-false"), merchant, 1_000_000, uint64(block.timestamp + 60), keccak256("pk-f"));
+
+        // 3. EOA (empty code) token reverts TransferFailed instead of silently succeeding.
+        PqcInvoiceEscrow eoaEscrow = new PqcInvoiceEscrow(address(0xDEAD));
+        vm.prank(payer);
+        vm.expectRevert(PqcInvoiceEscrow.TransferFailed.selector);
+        eoaEscrow.fund(keccak256("inv-eoa"), merchant, 1_000_000, uint64(block.timestamp + 60), keccak256("pk-e"));
+    }
+
+    function testFuzz_VerifyLamportProofEquivalenceAndAnyBitFlipReverts(
+        bytes32 seed,
+        bytes32 msgDigest,
+        uint8 flipWord,
+        uint8 flipBit
+    ) public view {
+        (bytes32[256] memory sk0, bytes32[256] memory sk1, bytes32[256] memory pk0, bytes32[256] memory pk1) =
+            _makeLamport(seed);
+        bytes32[256] memory preimages = _signLamport(msgDigest, sk0, sk1);
+
+        // Compare optimized scratch-space verifyLamportProof against reference digest construction.
+        bytes32 actualSigDigest = escrow.verifyLamportProof(msgDigest, preimages, pk0, pk1);
+        bytes memory refBuf = new bytes(32 + 256 * 32);
+        assembly {
+            mstore(add(refBuf, 32), msgDigest)
+        }
+        for (uint256 i = 0; i < 256; i++) {
+            bytes32 pre = preimages[i];
+            assembly {
+                mstore(add(add(refBuf, 64), mul(i, 32)), pre)
+            }
+        }
+        assert(actualSigDigest == sha256(refBuf));
+
+        // Flip any 1 bit in any of the 256 preimages -> must always revert InvalidLamportProof.
+        bytes32[256] memory tampered = preimages;
+        tampered[uint256(flipWord)] = bytes32(uint256(tampered[uint256(flipWord)]) ^ (uint256(1) << uint256(flipBit)));
+        try escrow.verifyLamportProof(msgDigest, tampered, pk0, pk1) {
+            revert("expected InvalidLamportProof");
+        } catch (bytes memory err) {
+            assert(bytes4(err) == PqcInvoiceEscrow.InvalidLamportProof.selector);
+        }
+    }
+
+    function testFuzz_AuthorizationNonceDomainSeparation(
+        bytes32 invoiceId,
+        address fPayer,
+        address fMerchant,
+        uint128 amountRaw,
+        uint64 expiry,
+        bytes32 pkHash
+    ) public view {
+        uint256 amount = uint256(amountRaw) + 1;
+        bytes32 base = escrow.authorizationNonce(invoiceId, fPayer, fMerchant, amount, expiry, pkHash);
+        bytes32 diffInv = escrow.authorizationNonce(bytes32(uint256(invoiceId) ^ 1), fPayer, fMerchant, amount, expiry, pkHash);
+        bytes32 diffPayer =
+            escrow.authorizationNonce(invoiceId, address(uint160(fPayer) ^ 1), fMerchant, amount, expiry, pkHash);
+        bytes32 diffMerch =
+            escrow.authorizationNonce(invoiceId, fPayer, address(uint160(fMerchant) ^ 1), amount, expiry, pkHash);
+        bytes32 diffAmt = escrow.authorizationNonce(invoiceId, fPayer, fMerchant, amount + 1, expiry, pkHash);
+        bytes32 diffExp = escrow.authorizationNonce(invoiceId, fPayer, fMerchant, amount, expiry ^ 1, pkHash);
+        bytes32 diffPk =
+            escrow.authorizationNonce(invoiceId, fPayer, fMerchant, amount, expiry, bytes32(uint256(pkHash) ^ 1));
+
+        assert(base != diffInv);
+        assert(base != diffPayer);
+        assert(base != diffMerch);
+        assert(base != diffAmt);
+        assert(base != diffExp);
+        assert(base != diffPk);
+    }
+}
+
+contract ReentrantMockToken {
+    mapping(address => uint256) public balanceOf;
+    PqcInvoiceEscrow private _target;
+    bytes32 private _attackId;
+    bool private _armed;
+    bool private _probeOnly;
+    bool public lastReentrancyBlocked;
+
+    function setTarget(PqcInvoiceEscrow target_) external {
+        _target = target_;
+    }
+
+    function armAttack(bytes32 invoiceId, bool armed) external {
+        _attackId = invoiceId;
+        _armed = armed;
+        _probeOnly = false;
+        lastReentrancyBlocked = false;
+    }
+
+    function armProbe(bytes32 invoiceId) external {
+        _attackId = invoiceId;
+        _armed = false;
+        _probeOnly = true;
+        lastReentrancyBlocked = false;
+    }
+
+    function mint(address to, uint256 amount) external {
+        balanceOf[to] += amount;
+    }
+
+    function transferFrom(address from, address to, uint256 amount) external returns (bool) {
+        if (_armed) {
+            _armed = false;
+            try _target.release(_attackId, keccak256("reenter")) {
+                return true;
+            } catch {
+                return false;
+            }
+        }
+        if (_probeOnly) {
+            _probeOnly = false;
+            try _target.release(_attackId, keccak256("probe-reenter")) {
+                revert("reentrancy unexpectedly succeeded");
+            } catch (bytes memory err) {
+                require(bytes4(err) == PqcInvoiceEscrow.ReentrantCall.selector, "wrong error");
+                lastReentrancyBlocked = true;
+            }
+        }
+        require(balanceOf[from] >= amount, "INSUFFICIENT");
+        balanceOf[from] -= amount;
+        balanceOf[to] += amount;
+        return true;
+    }
+
+    function transfer(address to, uint256 amount) external returns (bool) {
+        if (_probeOnly) {
+            _probeOnly = false;
+            try _target.release(_attackId, keccak256("probe-reenter-2")) {
+                revert("reentrancy unexpectedly succeeded");
+            } catch (bytes memory err) {
+                require(bytes4(err) == PqcInvoiceEscrow.ReentrantCall.selector, "wrong error");
+                lastReentrancyBlocked = true;
+            }
+        }
+        require(balanceOf[msg.sender] >= amount, "INSUFFICIENT");
+        balanceOf[msg.sender] -= amount;
+        balanceOf[to] += amount;
+        return true;
+    }
+}
+
+contract VoidReturnToken {
+    mapping(address => uint256) public balanceOf;
+
+    function mint(address to, uint256 amount) external {
+        balanceOf[to] += amount;
+    }
+
+    function transferFrom(address from, address to, uint256 amount) external {
+        require(balanceOf[from] >= amount, "INSUFFICIENT");
+        balanceOf[from] -= amount;
+        balanceOf[to] += amount;
+    }
+
+    function transfer(address to, uint256 amount) external {
+        require(balanceOf[msg.sender] >= amount, "INSUFFICIENT");
+        balanceOf[msg.sender] -= amount;
+        balanceOf[to] += amount;
+    }
+}
+
+contract FalseReturnToken {
+    function transferFrom(address, address, uint256) external pure returns (bool) {
+        return false;
+    }
+
+    function transfer(address, uint256) external pure returns (bool) {
+        return false;
+    }
 }

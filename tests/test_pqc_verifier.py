@@ -351,3 +351,65 @@ def test_chain_44005_deploy_config_and_dry_run_validation():
     assert "0x456569838f1d43009A91ebA4263147Afd7233483" in deploy_sol
     assert "--dry-run" in deploy_sh
     assert "https://rpc-test.qday.info" in deploy_sh
+
+
+def test_verify_signature_accepts_uppercase_hex_commitments():
+    kp = generate_lamport_keypair(seed=b"aevum-test-seed-0000000000000020")
+    payload = _commit("inv-upper-hex", 7_000_000, MERCHANT_A)
+    sig = sign_message(kp, payload)
+    upper_sig = LamportSignature(
+        message_digest=sig.message_digest.upper(),
+        revealed_preimages=sig.revealed_preimages,
+        sig_digest=sig.sig_digest.upper(),
+    )
+    assert verify_signature(kp.pk0, kp.pk1, kp.pub_key_hash.upper(), payload, upper_sig) is True
+    assert verify_signature(kp.pk0, kp.pk1, "not-hex", payload, sig) is False
+
+
+def test_uint256_overflow_amount_raises_value_error():
+    with pytest.raises(ValueError, match="uint256"):
+        _commit("inv-overflow", 2**256, MERCHANT_A)
+    with pytest.raises(ValueError, match="uint256"):
+        _nonce("inv-overflow", MERCHANT_A, 3600, "0x" + "44" * 32, amount=2**256)
+
+
+def test_sign_message_rejects_malformed_or_spoofed_keypair_without_poisoning_guard():
+    from pqc_verifier import LamportKeypair
+
+    kp = generate_lamport_keypair(seed=b"aevum-test-seed-0000000000000021")
+    payload = _commit("inv-guard-clean", 1_000_000, MERCHANT_A)
+
+    # Spoofed pub_key_hash must raise ValueError before touching _SIGNED_DIGESTS
+    spoofed = LamportKeypair(sk0=kp.sk0, sk1=kp.sk1, pk0=kp.pk0, pk1=kp.pk1, pub_key_hash="0x" + "99" * 32)
+    with pytest.raises(ValueError, match="does not match"):
+        sign_message(spoofed, payload)
+
+    # Truncated sk0 must raise ValueError without poisoning the real key's one-time state
+    truncated = LamportKeypair(sk0=kp.sk0[:-1], sk1=kp.sk1, pk0=kp.pk0, pk1=kp.pk1, pub_key_hash=kp.pub_key_hash)
+    with pytest.raises(ValueError, match="256"):
+        sign_message(truncated, b"poison-attempt")
+
+    # Non-bytes message rejected cleanly
+    with pytest.raises(ValueError, match="bytes"):
+        sign_message(kp, "not-bytes")  # type: ignore[arg-type]
+
+    # Real keypair remains completely unpoisoned and signs cleanly
+    sig = sign_message(kp, payload)
+    assert verify_signature(kp.pk0, kp.pk1, kp.pub_key_hash, payload, sig) is True
+
+
+def test_deploy_script_refuses_unknown_flags_and_missing_mode():
+    import subprocess
+
+    script = str(REPO_ROOT / "scripts" / "deploy_aevum.sh")
+    for bad_args in ([], ["--dryrun"], ["--help"], ["--dry-run", "--extra"]):
+        proc = subprocess.run(["bash", script, *bad_args], capture_output=True, text=True, timeout=10)
+        assert proc.returncode == 2, f"Expected exit 2 for args {bad_args}, got {proc.returncode}"
+        assert "Usage:" in proc.stderr
+
+
+def test_web_and_docs_console_files_are_byte_identical():
+    for name in ("index.html", "app.js", "styles.css"):
+        web_bytes = (REPO_ROOT / "web" / name).read_bytes()
+        docs_bytes = (REPO_ROOT / "docs" / name).read_bytes()
+        assert web_bytes == docs_bytes, f"web/{name} diverged from docs/{name}"

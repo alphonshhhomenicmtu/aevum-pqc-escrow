@@ -148,7 +148,9 @@ function wordFromUint(value) {
 }
 
 function wordFromAddress(addr) {
-  if (!/^0x[0-9a-fA-F]{40}$/.test(addr)) throw new Error("address must be 20 bytes");
+  if (typeof addr !== "string" || !/^0[xX][0-9a-fA-F]{40}$/.test(addr)) {
+    throw new Error("address must be 20 bytes");
+  }
   const word = new Uint8Array(32);
   word.set(hexToBytes(addr), 12);
   return word;
@@ -217,7 +219,7 @@ export function simFund(sim, terms, pubKeyHash, nowSec, opts = {}) {
   const expiresAt = BigInt(terms.expiresAt);
   wordFromAddress(terms.payer);
   wordFromAddress(terms.merchant);
-  if (/^0x0{40}$/i.test(terms.payer) || /^0x0{40}$/i.test(terms.merchant)) return fail("ZeroAddress", key);
+  if (/^0[xX]0{40}$/.test(terms.payer) || /^0[xX]0{40}$/.test(terms.merchant)) return fail("ZeroAddress", key);
   if (BigInt(terms.amount) <= 0n) return fail("ZeroAmount", key);
   if (!pubKeyHash || pubKeyHash.toLowerCase() === zero) return fail("ZeroCommitment", key);
   if (expiresAt >= UINT64_LIMIT || expiresAt <= now) return fail("InvalidExpiry", key);
@@ -243,9 +245,9 @@ export function simRelease(sim, invoiceId, proof) {
   const key = invoiceKey(invoiceId);
   const inv = sim.invoices.get(key);
   if (!inv || inv.status !== "Funded") return fail("InvalidStatus", key);
+  if (sim.consumedKeys.has(inv.pubKeyHash)) return fail("LamportKeyAlreadyUsed", key);
   const pubKeyHash = String(proof.pubKeyHash || "").toLowerCase();
   if (pubKeyHash !== inv.pubKeyHash) return fail("InvalidLamportPubKeyHash", key);
-  if (sim.consumedKeys.has(pubKeyHash)) return fail("LamportKeyAlreadyUsed", key);
   if (!proof.proofValid) return fail("InvalidLamportProof", key);
   sim.consumedKeys.add(pubKeyHash);
   inv.status = "Released";
@@ -282,15 +284,23 @@ function currentStatus() {
   return inv ? inv.status : "None";
 }
 
+function parseNonNegativeBigInt(raw, label) {
+  const text = String(raw ?? "").trim();
+  if (!/^\d+$/.test(text)) throw new Error(`${label} must be a non-negative integer`);
+  return BigInt(text);
+}
+
 function readTerms() {
+  const chainId = parseNonNegativeBigInt(document.getElementById("chain-id").value, "chainId");
+  if (chainId <= 0n) throw new Error("chainId must be positive");
   return {
     invoiceId: document.getElementById("invoice-id").value.trim() || "inv-aevum-001",
-    amount: BigInt(document.getElementById("amount").value || "0"),
+    amount: parseNonNegativeBigInt(document.getElementById("amount").value, "amount"),
     merchant: document.getElementById("merchant").value.trim(),
     payer: document.getElementById("payer").value.trim(),
     escrow: document.getElementById("escrow").value.trim(),
-    chainId: BigInt(document.getElementById("chain-id").value || "0"),
-    expiresAt: BigInt(document.getElementById("expires-at").value || "0"),
+    chainId,
+    expiresAt: parseNonNegativeBigInt(document.getElementById("expires-at").value, "expiresAt"),
   };
 }
 
@@ -398,9 +408,27 @@ function bootUi() {
   });
 
   document.getElementById("btn-verify").addEventListener("click", async () => {
-    const ok = await verifyCurrentSignature();
     const out = document.getElementById("pqc-output");
-    if (!state.keypair) return;
+    if (!state.keypair || !state.signature) {
+      out.className = "output fail";
+      out.textContent = "Generate a keypair and signature first.";
+      return;
+    }
+    try {
+      const currentTerms = readTerms();
+      const currentCommitment = encodeInvoiceCommitment(currentTerms);
+      if (!bytesEqual(currentCommitment, state.payload)) {
+        out.className = "output fail";
+        out.textContent =
+          "FAIL: Form terms changed since signing — current invoice commitment does not match the signed digest. Re-generate/sign with the updated terms.";
+        return;
+      }
+    } catch (err) {
+      out.className = "output fail";
+      out.textContent = `FAIL: ${err.message}`;
+      return;
+    }
+    const ok = await verifyCurrentSignature();
     out.className = ok ? "output pass" : "output fail";
     out.textContent = ok
       ? `PASS: Lamport-SHA256 preimages, pqcPubKeyHash, and pqcSigDigest match (${state.signature.sigDigest}).`
@@ -521,7 +549,22 @@ function bootUi() {
           ? "BLOCKED AS EXPECTED: InvalidLamportPubKeyHash() — mismatched commitment rejected."
           : "UNEXPECTED PASS";
       } else if (sc === "eip3009-replay") {
-        const terms = readTerms();
+        let rawTerms;
+        try {
+          rawTerms = readTerms();
+        } catch (err) {
+          out.className = "output fail";
+          out.textContent = `FAIL: ${err.message}`;
+          return;
+        }
+        const now = nowSeconds();
+        const terms = {
+          ...rawTerms,
+          expiresAt:
+            rawTerms.expiresAt > now && rawTerms.expiresAt < UINT64_LIMIT - 1n
+              ? rawTerms.expiresAt
+              : now + 3600n,
+        };
         const honest = toHex(authorizationNonceBytes({ ...terms, pubKeyHash: state.keypair.pubKeyHash }));
         const flipped =
           terms.merchant.toLowerCase() === "0x" + "22".repeat(20)
@@ -544,8 +587,8 @@ function bootUi() {
         // Scratch simulator: lab scenarios never touch the live escrow state above.
         const scratch = createEscrowSim();
         const pubKeyHash = state.keypair.pubKeyHash;
-        const first = simFund(scratch, terms, pubKeyHash, nowSeconds(), { nonce: honest });
-        const replay = simFund(scratch, terms, pubKeyHash, nowSeconds(), { nonce: honest });
+        const first = simFund(scratch, terms, pubKeyHash, now, { nonce: honest });
+        const replay = simFund(scratch, terms, pubKeyHash, now, { nonce: honest });
         const replayBlocked = first.ok && replay.error === "InvoiceAlreadyExists" && scratch.usedNonces.has(honest);
         const distinct = honest !== hijack && honest !== later;
         out.className = distinct && replayBlocked ? "output pass" : "output fail";
@@ -554,7 +597,14 @@ function bootUi() {
             ? `BLOCKED AS EXPECTED: replaying the funded authorization reverts InvoiceAlreadyExists(), and the token has marked nonce ${honest} used. A substituted merchant yields nonce ${hijack}, so the payer's signature fails InvalidSigner().`
             : `UNEXPECTED: ${first.ok ? replay.error || "replay accepted" : first.error}`;
       } else if (sc === "premature-refund") {
-        const terms = readTerms();
+        let terms;
+        try {
+          terms = readTerms();
+        } catch (err) {
+          out.className = "output fail";
+          out.textContent = `FAIL: ${err.message}`;
+          return;
+        }
         const scratch = createEscrowSim();
         const now = nowSeconds();
         const funded = simFund(scratch, terms, state.keypair.pubKeyHash, now);
