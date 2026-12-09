@@ -1,6 +1,6 @@
 # Aevum PQC Invoice Escrow
 
-Post-quantum verifiable stablecoin (`tUSD8`) invoice escrow and EIP-3009 gasless settlement prototype targeting **QDay Aevum Testnet** (Chain ID `44005`, Shanghai EVM), built for **DoraHacks Aevum Builder Challenge #1 — Track: Invoice Payments**.
+Post-quantum verifiable stablecoin (`tUSD8`) invoice escrow and EIP-3009 gasless settlement prototype targeting **QDay Aevum Testnet** (Chain ID `44005`, Shanghai EVM), built for **DoraHacks Aevum Builder Challenge #1 (Track: Invoice Payments)**.
 
 - **Live Web Console (GitHub Pages)**: [https://alphonshhhomenicmtu.github.io/aevum-pqc-escrow/](https://alphonshhhomenicmtu.github.io/aevum-pqc-escrow/)
 - **Architecture & Security Deck (PDF)**: [https://alphonshhhomenicmtu.github.io/aevum-pqc-escrow/aevum-pqc-deck.pdf](https://alphonshhhomenicmtu.github.io/aevum-pqc-escrow/aevum-pqc-deck.pdf) ([`docs/aevum-pqc-deck.pdf`](docs/aevum-pqc-deck.pdf))
@@ -86,7 +86,7 @@ PRIVATE_KEY=0x<THROWAWAY_TESTNET_KEY> RPC_URL=https://rpc-test.qday.info ./scrip
 
 | Function | Min Gas | Avg Gas | Max Gas | Notes |
 |---|---:|---:|---:|---|
-| Deployment (`PqcInvoiceEscrow`) | — | 1,054,437 | — | 4,732 runtime bytes |
+| Deployment (`PqcInvoiceEscrow`) | - | 1,054,437 | - | 4,732 runtime bytes |
 | `fund()` | 27,993 | 106,799 | 206,418 | Standard ERC-20 `approve` + `transferFrom` |
 | `fundWithAuthorization()` | 30,656 | 212,078 | 229,499 | Gasless EIP-3009 with 8-word nonce binding |
 | `releaseWithLamportProof()` | 427,694 | 663,174 | 803,040 | Full 256-bit SHA-256 Lamport verification (`0x02` scratch-space precompile) |

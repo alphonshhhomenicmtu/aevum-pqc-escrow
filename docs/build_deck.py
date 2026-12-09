@@ -30,7 +30,7 @@ def build_html() -> str:
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<title>Aevum PQC Invoice Escrow — Architecture &amp; Security Deck</title>
+<title>Aevum PQC Invoice Escrow - Architecture &amp; Security Deck</title>
 <style>
   @page {{ size: 13.333in 7.5in; margin: 0; }}
   * {{ box-sizing: border-box; margin: 0; padding: 0; }}
@@ -132,20 +132,20 @@ def build_html() -> str:
     </p>
     <div class="grid-4">
       <div class="card card-emerald">
-        <div class="kpi-val emerald">16 / 16</div>
-        <div class="kpi-label">Foundry tests PASS (17 unit + 8,192-call invariant, Shanghai EVM)</div>
+        <div class="kpi-val emerald">24 / 24</div>
+        <div class="kpi-label">Foundry tests PASS (21 unit + 2 fuzz x 256 + 8,192-call invariant)</div>
       </div>
       <div class="card card-purple">
-        <div class="kpi-val">33 / 33</div>
-        <div class="kpi-label">Python PQC Verifier <code>pytest -q</code> PASS (ABI parity + replay guards)</div>
+        <div class="kpi-val">45 / 45</div>
+        <div class="kpi-label">Python PQC Verifier <code>pytest -q</code> PASS + <code>7/7</code> Node simulator</div>
       </div>
       <div class="card">
         <div class="kpi-val emerald">0 H / 0 M</div>
-        <div class="kpi-label">Slither static analysis findings on <code>PqcInvoiceEscrow.sol</code></div>
+        <div class="kpi-label">Slither (0 H/M), Aderyn (0 H), Gitleaks (0 leaks) on <code>PqcInvoiceEscrow.sol</code></div>
       </div>
       <div class="card">
-        <div class="kpi-val cyan">1.10M gas</div>
-        <div class="kpi-label">Dry-run deploy verified on live RPC <code>0xabe5</code> (Chain 44005)</div>
+        <div class="kpi-val cyan">-94k gas</div>
+        <div class="kpi-label">Lamport release max gas cut to <code>803k</code>; dry-run live on Chain <code>44005</code></div>
       </div>
     </div>
     <div class="card" style="padding:12px 16px; display:grid; grid-template-columns: 1fr 1fr 1fr; gap:14px;">
@@ -260,35 +260,35 @@ def build_html() -> str:
   </div>
 </section>
 
-<!-- SLIDE 5: FORGE 18/18 SHANGHAI + PYTEST 40/40 + SLITHER 0 H/M + CHAIN 44005 PROOF -->
+<!-- SLIDE 5: FORGE 24/24 SHANGHAI + PYTEST 45/45 + NODE 7/7 + SLITHER 0 H/M + CHAIN 44005 PROOF -->
 <section class="slide">
   <div class="topbar">
     <span class="tag tag-emerald">05 · Verification &amp; Chain 44005 Proof</span>
     <span class="slide-num">05 / 06</span>
   </div>
   <div>
-    <h2>Foundry 18/18 (Shanghai) + Pytest 40/40 + Slither 0 H/M + QDay Dry-Run</h2>
-    <p class="subtitle">Verified offline with Foundry (<code>solc 0.8.28</code>, <code>evm_version = "shanghai"</code>), Python pytest, Slither, and live QDay Chain <code>44005</code> RPC.</p>
+    <h2>Foundry 24/24 (Shanghai) + Pytest 45/45 + Node 7/7 + QDay Dry-Run</h2>
+    <p class="subtitle">Verified offline with Foundry (<code>solc 0.8.28</code>, <code>evm_version = "shanghai"</code>), Python pytest, Node simulator, Slither, Aderyn, and live QDay Chain <code>44005</code> RPC.</p>
   </div>
   <div class="grid-2" style="margin-top:10px; align-items:stretch;">
     <div class="shot-wrap">
       <img src="{s1}" alt="Aevum PQC Overview" style="height:4.25in;" />
-      <div class="shot-cap"><strong>Local Web Console Overview:</strong> Real WebCrypto Lamport keygen + local state machine simulator (<code>PqcInvoiceEscrow</code> pre-broadcast; 0 console errors).</div>
+      <div class="shot-cap"><strong>Local Web Console Overview:</strong> Real WebCrypto Lamport keygen + local state machine simulator (<code>PqcInvoiceEscrow</code> pre-broadcast; 0 console errors, 0px mobile overflow).</div>
     </div>
     <div style="display:flex; flex-direction:column; gap:12px;">
       <div class="card card-emerald">
         <div class="card-title" style="color:#6ee7b7;">Test &amp; Static Analysis Proof</div>
         <ul class="clean emerald">
-          <li><strong>Foundry (<code>forge test --offline</code>):</strong> <code>18/18</code> passing (17 unit/adversarial tests + 1 stateful invariant suite: 256 runs / 8,192 calls, 0 reverts).</li>
-          <li><strong>Python PQC Verifier (<code>pytest -q</code>):</strong> <code>40/40</code> passing (8-word EIP-3009 nonce binding &amp; canonical SHA-256 invoice commitment parity).</li>
-          <li><strong>Slither &amp; Gitleaks:</strong> <code>0</code> High / <code>0</code> Medium issues on <code>PqcInvoiceEscrow.sol</code>; <code>0</code> secrets leaked.</li>
+          <li><strong>Foundry (<code>forge test --offline</code>):</strong> <code>24/24</code> passing (21 unit/adversarial + 2 fuzz x 256 + 1 stateful invariant: 256 runs / 8,192 calls, 0 reverts).</li>
+          <li><strong>Python &amp; Browser Parity:</strong> <code>45/45</code> <code>pytest -q</code> + <code>7/7</code> Node simulator passing (8-word EIP-3009 nonce, SafeERC20, reentrancy, and 0X hex parity).</li>
+          <li><strong>Slither, Aderyn &amp; Gitleaks:</strong> <code>0</code> High / <code>0</code> Medium Slither, <code>0</code> High Aderyn, <code>0</code> secrets leaked across git history and working tree.</li>
         </ul>
       </div>
       <div class="card card-purple">
-        <div class="card-title" style="color:#e9d5ff;">Live QDay Chain <code>44005</code> RPC &amp; Deploy Dry-Run</div>
+        <div class="card-title" style="color:#e9d5ff;">Live QDay Chain <code>44005</code> RPC &amp; Gas Profile</div>
         <ul class="clean">
           <li><strong>RPC Endpoint:</strong> <code>https://rpc-test.qday.info</code> live (<code>eth_chainId = 0xabe5</code>); <code>PqcInvoiceEscrow</code> not yet broadcast.</li>
-          <li><strong>Turnkey Script:</strong> <code>scripts/deploy_aevum.sh --dry-run</code> simulation passed (<code>PqcInvoiceEscrow</code>, <code>1,276,358</code> gas).</li>
+          <li><strong>Deploy &amp; Lamport Gas:</strong> <code>1,054,437</code> contract deploy gas (<code>1,370,752</code> script dry-run estimate); <code>releaseWithLamportProof()</code> <code>427k-803k</code> gas via <code>0x02</code> precompile.</li>
           <li><strong>Stablecoin Target:</strong> <code>tUSD8</code> at <code>0x456569838f1d43009A91ebA4263147Afd7233483</code>.</li>
         </ul>
       </div>

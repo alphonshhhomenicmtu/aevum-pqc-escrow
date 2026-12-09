@@ -1,8 +1,8 @@
-# DoraHacks Aevum Builder Challenge #1 (QDay) — Submission Ready
+# DoraHacks Aevum Builder Challenge #1 (QDay) - Submission Ready
 
 ## Portal Fields
-- **Hackathon**: Aevum Builder Challenge #1 (QDay) — `https://dorahacks.io/hackathon/qday/detail` (ID `2442`)
-- **Track**: `4725 — Invoice Payments` (`$1,500 USDT` pool: `$800` / `$500` / `$200`; closes `2026-12-11 08:00 UTC` / `16:00 UTC+8`)
+- **Hackathon**: Aevum Builder Challenge #1 (QDay) (`https://dorahacks.io/hackathon/qday/detail`, ID `2442`)
+- **Track**: `4725: Invoice Payments` (`$1,500 USDT` pool: `$800` / `$500` / `$200`; closes `2026-12-11 08:00 UTC` / `16:00 UTC+8`)
 - **Project Name**: **Aevum PQC Invoice Escrow**
 - **Tagline**: `tUSD8 invoice escrow on QDay testnet: Lamport-SHA256 check before release, plus an EIP-3009 gasless fund path.`
 - **GitHub Repository**: `https://github.com/alphonshhhomenicmtu/aevum-pqc-escrow`
@@ -20,12 +20,12 @@
 - **Pre-Broadcast Status**: `tUSD8` (`0x456569838f1d43009A91ebA4263147Afd7233483`) on QDay Chain `44005` is verified live, while `PqcInvoiceEscrow` has not yet been broadcast. The GitHub Pages console executes real in-browser WebCrypto Lamport keygen/verification while fund/release/refund buttons step a local state machine.
 
 ## Verification Summary
-- **Foundry (`forge test --offline`, Shanghai EVM, `solc 0.8.28`)**: **18/18 passed** (`PqcInvoiceEscrow.t.sol` `17` unit/adversarial tests, including on-chain Lamport one-time key enforcement, future-only expiry, and verified-vs-ECDSA release separation + `PqcInvoiceEscrowInvariant.t.sol` stateful handler invariant suite: `256` runs / `8,192` calls, `0` reverts, `0` discards)
-- **Python PQC Verifier (`PYTHONPATH=. uv run --with pytest pytest -q`)**: **40/40 passed** (`tests/test_pqc_verifier.py` adversarial PQC & ABI cast-vector parity suite + `tests/test_web_parity.py` Python-vs-browser byte parity and 6 `node --test` escrow simulator cases)
-- **Slither Static Analysis**: **0 High / 0 Medium** issues on `PqcInvoiceEscrow.sol` (`--fail-medium` exit `0`)
-- **Gitleaks Secret Scan**: **0** leaks found across repository
+- **Foundry (`forge test --offline`, Shanghai EVM, `solc 0.8.28`)**: **24/24 passed** (`PqcInvoiceEscrow.t.sol` `21` unit/adversarial tests covering reentrancy, SafeERC20 void/false/EOA tokens, EIP-2 malleability, on-chain Lamport one-time key enforcement, future-only expiry, and verified-vs-ECDSA release separation + `2` stateless fuzz suites at `256` runs each + `PqcInvoiceEscrowInvariant.t.sol` stateful handler invariant suite: `256` runs / `8,192` calls, `0` reverts, `0` discards)
+- **Python PQC Verifier (`uv run --with pytest pytest -q`)**: **45/45 passed** (`pytest.ini` configures `pythonpath = .`; covers adversarial PQC, `0X`/`0x` normalization, `uint256`/`uint64` bounds, deploy-script flag guard, Python-vs-browser byte parity, and `7/7` `node --test tests/web/escrow_sim.test.mjs` simulator checks)
+- **Slither & Aderyn Static Analysis**: **0 High / 0 Medium** Slither (`--fail-medium` exit `0`), **0 High** Aderyn on `PqcInvoiceEscrow.sol`
+- **Gitleaks Secret Scan**: **0** leaks found across git history and working tree
 - **QDay Chain `44005` RPC & Dry-Run Deploy**:
   - RPC `https://rpc-test.qday.info` live (`eth_chainId = 0xabe5`)
-  - `scripts/deploy_aevum.sh --dry-run` simulation passed (`PqcInvoiceEscrow`, `1,276,358` gas)
-- **Live Web Console (`web/` / `docs/` / `gh-pages`)**: 4x 1920x1080 headless Chrome screenshots captured (`0` console errors, `0` page errors)
+  - `scripts/deploy_aevum.sh --dry-run` simulation passed (`PqcInvoiceEscrow`, `1,054,437` contract deploy gas / `1,370,752` script estimate; `releaseWithLamportProof()` `427,694-803,040` gas)
+- **Live Web Console (`web/` / `docs/` / `gh-pages`)**: Headless Chrome verified `0` console/page errors and `0px` horizontal overflow at both `1440x900` desktop and `390x844` mobile
 - **1080p Demo Video**: `97.81s`, `1920x1080`, `30fps`, `-14 LUFS` normalized English voiceover, YouTube oEmbed `HTTP 200`
