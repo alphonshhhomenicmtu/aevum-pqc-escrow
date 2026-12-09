@@ -420,7 +420,7 @@ function bootUi() {
       if (!bytesEqual(currentCommitment, state.payload)) {
         out.className = "output fail";
         out.textContent =
-          "FAIL: Form terms changed since signing — current invoice commitment does not match the signed digest. Re-generate/sign with the updated terms.";
+          "FAIL: Form terms changed since signing; current invoice commitment does not match the signed digest. Re-generate/sign with the updated terms.";
         return;
       }
     } catch (err) {
@@ -540,13 +540,13 @@ function bootUi() {
         const ok = await verifyCurrentSignature({ preimages: tampered });
         out.className = !ok ? "output pass" : "output fail";
         out.textContent = !ok
-          ? "BLOCKED AS EXPECTED: InvalidLamportProof() — 1-bit flip in preimage[0] rejected."
+          ? "BLOCKED AS EXPECTED: InvalidLamportProof() - 1-bit flip in preimage[0] rejected."
           : "UNEXPECTED PASS";
       } else if (sc === "wrong-pkhash") {
         const ok = await verifyCurrentSignature({ pubKeyHash: "0x" + "00".repeat(32) });
         out.className = !ok ? "output pass" : "output fail";
         out.textContent = !ok
-          ? "BLOCKED AS EXPECTED: InvalidLamportPubKeyHash() — mismatched commitment rejected."
+          ? "BLOCKED AS EXPECTED: InvalidLamportPubKeyHash() - mismatched commitment rejected."
           : "UNEXPECTED PASS";
       } else if (sc === "eip3009-replay") {
         let rawTerms;
@@ -614,8 +614,8 @@ function bootUi() {
         out.textContent = !blocked
           ? `NOT BLOCKED: refund accepted at now ${now}.`
           : refund.error === "NotExpired"
-            ? `BLOCKED AS EXPECTED: NotExpired() — now ${now} < stored expiresAt ${terms.expiresAt}.`
-            : `BLOCKED AS EXPECTED: InvalidExpiry() — expiresAt ${terms.expiresAt} is not in the future, so the invoice cannot be funded and instantly refunded.`;
+            ? `BLOCKED AS EXPECTED: NotExpired() - now ${now} < stored expiresAt ${terms.expiresAt}.`
+            : `BLOCKED AS EXPECTED: InvalidExpiry() - expiresAt ${terms.expiresAt} is not in the future, so the invoice cannot be funded and instantly refunded.`;
       }
     });
   });
